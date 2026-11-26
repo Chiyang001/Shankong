@@ -1,0 +1,13 @@
+.about-card { box-sizing: border-box; width: 100%; max-width: 560px; margin-inline: auto; padding: clamp(18px, 4vw, 36px); color: inherit; text-align: center; }
+#settings-about .about-card { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.about-brands { display: flex; justify-content: center; align-items: center; gap: 20px; }
+.about-brands img { display: block; width: clamp(56px, 10vw, 76px); aspect-ratio: 1; object-fit: cover; border-radius: 22%; }
+.about-brands span { height: 38px; width: 1px; background: var(--outline, var(--line)); opacity: .65; }
+.about-card h2 { margin: 16px 0 4px; font-size: 22px; }
+.about-card p { margin: 0; color: var(--muted); font-size: 14px; }
+.about-card dl { margin: 22px 0 0; }
+.about-card dl div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.about-card dt { color: var(--muted); white-space: nowrap; }
+.about-card dd { margin: 0; text-align: right; }
+.about-card a { color: inherit; text-underline-offset: 3px; }
+#about-dialog .about-card { padding: 16px 0 0; }

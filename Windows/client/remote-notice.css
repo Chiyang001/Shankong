@@ -1,0 +1,67 @@
+:root {
+  color-scheme: light dark;
+  font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  background: light-dark(#f8fafc, #1e222a);
+  color: light-dark(#172033, #f1f4fa);
+  --notice-border: light-dark(#d8dfe9, #3a424f);
+  --notice-muted: light-dark(#49576c, #b3bdcd);
+  --notice-accent: light-dark(#12694a, #8de0ba);
+  --notice-stop: light-dark(#a12639, #ffc3ca);
+  --notice-stop-bg: light-dark(#fce8eb, #492c34);
+  --notice-stop-hover: light-dark(#f8d9df, #603740);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.notice {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 26px;
+  align-items: start;
+  gap: 7px 11px;
+  min-height: 100vh;
+  padding: 15px 12px 13px 14px;
+  border: 1px solid var(--notice-border);
+  border-inline-start: 3px solid var(--notice-accent);
+  user-select: none;
+}
+.notice-logo { width: 34px; height: 34px; border-radius: 8px; }
+h1 { margin: 0; font-size: 15px; font-weight: 650; line-height: 24px; }
+p { margin: 0; font-size: 12px; line-height: 21px; }
+.notice-peer { display: flex; gap: 4px; margin-top: 2px; white-space: nowrap; }
+.notice-peer bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 650; }
+.notice-peer span { color: var(--notice-muted); }
+.notice-footer {
+  grid-column: 2 / -1;
+  display: flex;
+  gap: 6px 10px;
+  justify-content: space-between;
+  align-items: center;
+}
+.notice-elapsed { display: flex; gap: 7px; align-items: baseline; color: var(--notice-muted); white-space: nowrap; }
+time { color: var(--notice-accent); font-weight: 650; font-variant-numeric: tabular-nums; }
+button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--notice-muted);
+  font: 20px/1 "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+button:hover { background: light-dark(#e4eaf3, #343e4d); color: light-dark(#172033, #f1f4fa); }
+button:focus-visible { outline: 2px solid var(--notice-accent); outline-offset: 2px; }
+#notice-stop {
+  flex: none;
+  width: auto;
+  height: 26px;
+  padding: 0 10px;
+  background: var(--notice-stop-bg);
+  color: var(--notice-stop);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}
+#notice-stop:hover { background: var(--notice-stop-hover); }

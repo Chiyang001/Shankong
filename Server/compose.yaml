@@ -1,0 +1,66 @@
+services:
+  signaling:
+    build: .
+    restart: unless-stopped
+    network_mode: host
+    user: "${SERVICE_UID:-1000}:${SERVICE_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      HOST: 127.0.0.1
+      PORT: "${SIGNAL_PORT:-8787}"
+      TRUST_LOOPBACK_PROXY: "1"
+      REQUIRE_PROXY_TLS: "1"
+      STUN_URLS: "stun:${STUN_DOMAIN:?设置 STUN_DOMAIN}:${STUN_PORT:-3478}"
+      ACCOUNT_DB: /var/lib/shankong/accounts.sqlite
+      SMTP_HOST: "${SMTP_HOST:-smtp.qq.com}"
+      SMTP_PORT: "${SMTP_PORT:-465}"
+      SMTP_USER: "${SMTP_USER:?设置 SMTP_USER}"
+      SMTP_PASSWORD_FILE: /run/shankong/smtp.secret
+      MAX_CONNECTIONS: "${MAX_CONNECTIONS:-512}"
+      MAX_CONNECTIONS_PER_IP: "${MAX_CONNECTIONS_PER_IP:-32}"
+      ATTEMPTS_PER_IP: "${ATTEMPTS_PER_IP:-48}"
+      INVITATION_SECONDS: "${INVITATION_SECONDS:-600}"
+      SESSION_SECONDS: "${SESSION_SECONDS:-7200}"
+    volumes:
+      - type: bind
+        source: ./smtp.secret
+        target: /run/shankong/smtp.secret
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./data
+        target: /var/lib/shankong
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  stun:
+    image: coturn/coturn:4.19.2-r0
+    restart: unless-stopped
+    network_mode: host
+    user: "${SERVICE_UID:-1000}:${SERVICE_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint: ["turnserver"]
+    command:
+      - "-n"
+      - "--stun-only"
+      - "--no-auth"
+      - "--no-tcp"
+      - "--no-tls"
+      - "--no-cli"
+      - "--log-file=stdout"
+      - "--pidfile=/tmp/turnserver.pid"
+      - "--listening-ip=${STUN_LISTEN_IP:?设置 STUN_LISTEN_IP}"
+      - "--listening-port=${STUN_PORT:-3478}"

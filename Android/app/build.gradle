@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application'
+}
+
+def signalUrl = providers.environmentVariable('SHANKONG_SIGNAL_URL').orElse('')
+def signalConnectHost = providers.environmentVariable('SHANKONG_SIGNAL_CONNECT_HOST').orElse('')
+
+android {
+    namespace 'app.shankong.remote'
+    compileSdk 36
+    buildFeatures { buildConfig = true }
+
+    defaultConfig {
+        applicationId 'app.shankong.remote'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+        buildConfigField 'String', 'SIGNAL_URL', groovy.json.JsonOutput.toJson(signalUrl.get())
+        buildConfigField 'String', 'SIGNAL_CONNECT_HOST', groovy.json.JsonOutput.toJson(signalConnectHost.get())
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+}
+
+// Android owns its layout and reuses the connection and account client.
+def sharedClient = rootProject.file('../Windows/client')
+def sharedAssets = tasks.register('syncSharedClient', Sync) {
+    from sharedClient
+    include 'app.js', 'account.js', 'crypto.js', 'session.js', 'transfer.js', 'clipboard.js', 'terminal.js', 'assist-code.js', 'assist-code.css', 'logo.png', 'developer-logo.png', 'about.css'
+    into layout.buildDirectory.dir('generated/shankongClient')
+    doFirst {
+        if (!new File(sharedClient, 'app.js').isFile()) {
+            throw new GradleException('缺少 Windows/client/app.js，请保留三个项目目录的相对位置。')
+        }
+    }
+}
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/shankongClient'))
+tasks.named('preBuild').configure { dependsOn(sharedAssets) }

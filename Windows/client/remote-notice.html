@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>闪控 · 远程连接</title>
+  <link rel="stylesheet" href="remote-notice.css">
+  <script defer src="remote-notice.js"></script>
+</head>
+<body>
+  <main class="notice" aria-labelledby="notice-title">
+    <img class="notice-logo" src="logo.png" alt="">
+    <div class="notice-copy">
+      <h1 id="notice-title"></h1>
+      <p class="notice-peer"><bdi id="notice-peer"></bdi><span id="notice-activity"></span></p>
+    </div>
+    <button id="notice-close" type="button" aria-label="关闭远控提示" title="关闭远控提示">×</button>
+    <div class="notice-footer">
+      <p class="notice-elapsed"><span id="notice-time-label"></span><time id="notice-time"></time></p>
+      <button id="notice-stop" type="button">结束远控</button>
+    </div>
+  </main>
+</body>
+</html>

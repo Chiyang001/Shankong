@@ -1,0 +1,31 @@
+# Build outputs and local dependencies
+node_modules/
+dist/
+build/
+/.gradle/
+/Windows/native/bin/
+*.apk
+*.aab
+*.idsig
+
+# Local configuration, credentials and data
+.env
+.env.*
+!.env.example
+local.properties
+keystore.properties
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+*.secret
+*-release.password.xml
+signaling-endpoint.json
+*.sqlite*
+
+# Working notes and logo concepts
+/*.docx
+/Windows/Logo/*
+!/Windows/Logo/FlashRemote.ico

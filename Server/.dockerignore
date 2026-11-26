@@ -1,0 +1,8 @@
+node_modules/
+.git/
+.env
+*.secret
+certs/
+test/
+data/
+*.sqlite*

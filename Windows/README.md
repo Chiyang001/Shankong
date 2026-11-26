@@ -1,0 +1,53 @@
+# 闪控 Windows 客户端
+
+Windows 客户端可以连接其他 Windows 电脑，也可以向 Windows 或 Android 客户端共享屏幕。会话使用 WebRTC P2P 直连，直连失败时客户端会结束连接并提示。
+
+## 使用
+
+1. 在 x64 被控电脑上运行闪控安装程序，按 Windows 提示允许安装虚拟显示驱动。安装版闪控启动时会请求管理员权限，出现 UAC 提示时请确认。启用「登录 Windows 时启动」时同样适用。可以在「设置 → 网络」填写信令地址。
+2. 在「我的设备」用邮箱、密码和验证码注册或登录。同一账号下启用了远程接入的在线电脑可以直接连接。设备菜单支持刷新、收藏、重命名和删除设备。移除本机后，可通过「重新添加本机」恢复账号接入。
+3. 使用「开始协助」生成 8 位一次性邀请码，可分享给使用同一信令服务器的协助者。被控端在闪控里确认一次，可选择仅共享画面或开放操作。
+4. 控制中心提供观看模式、显示器选择、画质、窗口缩放、小窗、系统声音、截图、录屏、本地批注和连接状态。两个新版 Windows 客户端可以直接互传文件。文件分块传输，接收后自动保存到默认接收目录。
+5. 共享时可在本机客户端或系统托盘中停止共享。在「设置」中可以管理接入权限、系统声音共享、会话快捷键、文件目录和托盘行为。
+
+同机开发时可在「设置 → 网络」改用 `ws://127.0.0.1:8787/ws` 配合服务端的本机模式。跨设备时两个客户端使用同一个 WSS 地址。
+
+## 构建
+
+需要 Windows、Node.js 22.12 或更高版本以及系统 .NET Framework 4.x。输入组件使用 Windows 自带的 C# 编译器构建，客户端使用 Electron。
+
+```powershell
+npm.cmd ci
+npm.cmd run check
+npm.cmd start
+```
+
+```powershell
+npm.cmd run package
+npm.cmd run package:arm64
+```
+
+x64 和 ARM64 便携目录分别生成在 `dist/FlashRemote-win32-x64` 和 `dist/FlashRemote-win32-arm64`。分发时保留各自目录下的全部文件，启动目录内的 `FlashRemote.exe`。首次构建会下载对应的 Electron 运行时。
+
+生成内置虚拟显示驱动的 x64 安装程序需要 [NSIS 3.11 或更新版本](https://nsis.sourceforge.io/Download)。可通过环境变量 `MAKENSIS` 指定 `makensis.exe` 的完整路径。
+
+```powershell
+npm.cmd run package:installer
+```
+
+安装程序生成在 `dist/闪控-0.1.0-x64-安装程序.exe`。打包时会校验驱动原包的 SHA-256。
+
+构建时可用 `SHANKONG_SIGNAL_URL` 指定预设的 WSS 信令地址。`SHANKONG_SIGNAL_CONNECT_HOST` 可选，用于同一服务的直连地址，客户端仍按原 WSS 域名验证 TLS。源码构建默认由用户在客户端填写连接地址。
+
+无人值守安装可使用 `/S`。如无需创建快捷方式，可加上 `/NO_SHORTCUTS`。部署时以管理员身份运行，返回码 `3010` 表示安装完成并需要重启。
+
+## 兼容范围
+
+Windows 客户端面向 64 位 Windows 10 和 Windows 11，提供 x64 与 ARM64 便携构建。系统输入通过 `SendInput` 注入普通桌面应用。Windows 登录、锁屏、UAC 安全桌面和更高权限窗口受系统保护。共享从主显示器开始，显示器配置变化时会结束会话。局域网唤醒需要两台电脑处于同一局域网，且目标电脑硬件和电源状态支持 Wake-on-LAN。
+
+
+### 虚拟显示
+
+超级屏和虚拟屏共用 Amyuni Technologies 的 USB Mobile Monitor Virtual Display 驱动，适用于 x64 Windows 被控端。x64 安装程序内置官方原包，可离线完成驱动安装。安装器会复用已正常运行的驱动。如果 Windows 要求重启，重启后即可使用这两种模式。x64 便携版需系统已安装该驱动，ARM64 被控端暂不支持这两种模式。厂商许可随包保存在 `resources/usbmmidd_v2/License.txt`。[Amyuni 官方驱动原包](https://www.amyuni.com/downloads/usbmmidd_v2.zip)
+
+每个会话可创建一块扩展屏。超级屏仅输出至该虚拟屏，断开后恢复先前的显示配置。隐私屏保支持本机 Ctrl + Alt + Shift + F12 结束共享。

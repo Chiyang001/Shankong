@@ -1,0 +1,30 @@
+'use strict';
+
+const { existsSync, mkdirSync } = require('node:fs');
+const { join } = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const nativeDir = join(__dirname, '..', 'native');
+const outputDir = join(nativeDir, 'bin');
+const windowsDir = process.env.SystemRoot || 'C:\\Windows';
+const compiler = ['Framework64', 'Framework']
+  .map((directory) => join(windowsDir, 'Microsoft.NET', directory, 'v4.0.30319', 'csc.exe'))
+  .find((path) => existsSync(path));
+
+if (!compiler) {
+  throw new Error('找不到 .NET Framework 4.x C# 编译器，请在 Windows 上启用 .NET Framework。');
+}
+
+mkdirSync(outputDir, { recursive: true });
+for (const name of ['FlashInput', 'FlashClipboard', 'FlashTerminal', 'FlashTerminalViewer', 'FlashDirectSocket', 'FlashDisplay', 'FlashScreen', 'FlashAudio', 'FlashIdentity', 'FlashLogin']) {
+  const result = spawnSync(compiler, [
+    '/nologo', '/reference:System.Security.dll', name === 'FlashLogin' ? '/target:winexe' : '/target:exe',
+    '/platform:anycpu', '/optimize+', '/utf8output', '/warnaserror+',
+    ...(name === 'FlashScreen' ? ['/unsafe'] : []),
+    `/out:${join(outputDir, name + '.exe')}`, join(nativeDir, name + '.cs'),
+    ...(name === 'FlashScreen' ? [join(nativeDir, 'FlashDxgi.cs')] : []),
+    ...(name === 'FlashDisplay' ? [join(nativeDir, 'FlashDisplayDriver.cs')] : []),
+  ], { stdio: 'inherit', windowsHide: true });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(result.status ?? 1);
+}

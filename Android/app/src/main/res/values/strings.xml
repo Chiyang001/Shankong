@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">闪控</string>
+    <string name="accessibility_name">闪控远程触控</string>
+    <string name="accessibility_description">你在闪控内接受邀请并开始本次屏幕共享后，允许受邀设备代为点击、滑动和滚动。屏幕共享停止时控制随即关闭。本服务不读取无障碍窗口内容。</string>
+    <string name="projection_channel">屏幕共享</string>
+    <string name="projection_title">闪控正在共享屏幕</string>
+    <string name="projection_description">点击返回闪控，或在此停止共享。</string>
+    <string name="stop_sharing">停止共享</string>
+</resources>

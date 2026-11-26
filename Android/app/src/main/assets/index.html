@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src wss: ws:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <meta name="theme-color" content="#f7f7f7">
+  <title>闪控</title>
+  <link rel="stylesheet" href="about.css">
+  <link rel="icon" href="logo.png" type="image/png">
+  <script src="native-android.js" defer></script>
+  <script src="crypto.js" defer></script>
+  <script src="transfer.js" defer></script>
+  <script src="clipboard.js" defer></script>
+  <script src="terminal.js" defer></script>
+  <script src="session.js" defer></script>
+  <script src="account.js" defer></script>
+  <script src="android-key-mapping.js" defer></script>
+  <script src="android-clipboard.js" defer></script>
+  <script src="android-viewer-media.js" defer></script>
+  <link rel="stylesheet" href="terminal-vendor/xterm.css">
+  <script src="terminal-vendor/xterm.js" defer></script>
+  <script src="terminal-vendor/addon-fit.js" defer></script>
+  <script src="android-terminal.js" defer></script>
+  <script src="android-tools.js" defer></script>
+  <script src="android-layout.js" defer></script>
+  <script src="app.js" defer></script>
+  <link rel="stylesheet" href="android-layout.css">
+  <link rel="stylesheet" href="android-tools.css">
+  <link rel="stylesheet" href="assist-code.css">
+  <script src="assist-code.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand"><img class="brand-mark" src="logo.png" alt="" width="30" height="30"><span>闪控</span></div>
+    </header>
+
+    <main id="home" class="main">
+      <section class="android-page" id="android-devices" aria-labelledby="android-device-title">
+        <div class="android-page-head">
+          <h1 id="android-device-title">可控设备</h1>
+          <div class="android-page-actions">
+            <button type="button" class="android-text-button android-icon-button" id="android-refresh" aria-label="刷新设备列表" title="刷新设备列表"><i class="icon icon-refresh" aria-hidden="true"></i></button>
+          </div>
+        </div>
+        <div class="android-device-filters" id="android-device-filters" role="group" aria-label="设备列表" hidden>
+          <button type="button" data-device-view="available" aria-pressed="true">可控</button>
+          <button type="button" data-device-view="all" aria-pressed="false">全部</button>
+          <button type="button" data-device-view="favorites" aria-pressed="false">收藏</button>
+          <button type="button" data-device-view="recent" aria-pressed="false">最近连接</button>
+        </div>
+        <section class="account-panel" id="account-panel" hidden>
+          <div class="account-heading" id="android-account-empty">
+            <span class="empty-symbol" aria-hidden="true"><i class="icon icon-monitor"></i></span>
+            <h2 id="android-empty-title">登录后查看设备</h2>
+            <p id="android-empty-description">在电脑上登录同一个闪控账号，设备就会显示在这里。</p>
+            <div class="empty-actions">
+              <button class="button primary" id="account-open" type="button" aria-haspopup="dialog">登录或注册</button>
+              <button class="button quiet android-labeled-button" id="android-use-invite" type="button"><i class="icon icon-link" aria-hidden="true"></i>使用邀请码</button>
+            </div>
+          </div>
+          <p id="account-summary" hidden></p>
+          <p class="account-status" id="account-status" role="status" hidden></p>
+          <button type="button" class="button quiet compact" id="android-restore-device" hidden>重新添加本机</button>
+          <ul id="account-devices" hidden></ul>
+        </section>
+        <div id="android-device-groups"></div>
+      </section>
+
+      <section class="android-page" id="android-assist" aria-labelledby="android-assist-title" hidden>
+        <div class="android-page-head"><h1 id="android-assist-title">远程协助</h1></div>
+        <section class="panel join-panel">
+          <div class="panel-title"><i class="icon icon-link" aria-hidden="true"></i><h2>通过邀请码连接</h2></div>
+          <form id="join-form">
+            <label class="field-title" for="join-code">电脑上的邀请码</label>
+            <div class="assist-code">
+              <input id="join-code" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="64" required>
+              <div class="assist-code-cells" aria-hidden="true"></div>
+              <span class="assist-code-legacy" aria-hidden="true">已粘贴旧版邀请码</span>
+            </div>
+            <p class="field-note">请对方在闪控中生成邀请码，并确认本次共享。</p>
+            <button class="button primary" type="submit" id="join-button">发起连接</button>
+          </form>
+        </section>
+      </section>
+
+      <section class="android-page" id="android-profile" aria-labelledby="android-profile-title" hidden>
+        <div class="android-page-head"><h1 id="android-profile-title">设置</h1></div>
+        <section class="android-setting-section" aria-label="账号">
+          <h2>账号</h2>
+          <div class="android-setting-group">
+            <div class="android-account-card">
+              <span class="account-symbol" aria-hidden="true"><i class="icon icon-user"></i></span>
+              <div><strong>闪控账号</strong><span id="android-email">未登录</span></div>
+              <button type="button" class="button secondary compact" id="android-login" aria-haspopup="dialog">登录</button>
+            </div>
+            <button class="android-setting-row android-signout" id="account-logout" type="button" hidden><i class="icon icon-signout" aria-hidden="true"></i>退出登录</button>
+          </div>
+        </section>
+        <section class="android-setting-section" aria-label="应用">
+          <h2>应用</h2>
+          <div class="android-setting-group">
+            <button class="android-setting-row" id="appearance-button" type="button" aria-haspopup="dialog">
+              <i class="icon icon-appearance" aria-hidden="true"></i><span>外观</span><small id="appearance-value">跟随系统</small><i class="icon icon-chevron" aria-hidden="true"></i>
+            </button>
+            <button class="android-setting-row" id="about-button" type="button" aria-haspopup="dialog"><i class="icon icon-monitor" aria-hidden="true"></i><span>关于</span><i class="icon icon-chevron" aria-hidden="true"></i></button>
+            <button class="android-setting-row" id="settings-button" type="button" aria-haspopup="dialog">
+              <i class="icon icon-server" aria-hidden="true"></i><span id="server-label">连接服务器</span><i class="status-dot" id="server-dot" aria-hidden="true"></i><i class="icon icon-chevron" aria-hidden="true"></i>
+            </button>
+          </div>
+        </section>
+      </section>
+
+      <section class="android-page" id="android-detail" aria-labelledby="android-detail-title" hidden>
+        <div class="android-page-head">
+          <button class="android-text-button android-back" id="android-back" type="button"><i class="icon icon-back" aria-hidden="true"></i>设备</button>
+          <button class="android-text-button" id="android-open-device-info" type="button">设备详情</button>
+        </div>
+        <div class="android-detail-card">
+          <div class="android-detail-info">
+            <span class="detail-symbol" aria-hidden="true"><i id="android-detail-icon" class="icon icon-monitor"></i></span>
+            <div><h1 id="android-detail-title"></h1><p id="android-device-platform">Windows 电脑</p></div>
+          </div>
+          <div class="android-detail-state"><span>设备状态</span><strong class="device-state" id="android-detail-status"></strong></div>
+        </div>
+        <section id="android-windows-home" class="android-windows-home" aria-label="设备主页">
+          <button class="android-desktop-preview" type="button" id="android-connect">
+            <img id="android-desktop-thumb" alt="" hidden>
+            <span class="android-preview-symbol" aria-hidden="true"><i class="icon icon-monitor"></i></span><strong>进入桌面</strong>
+          </button>
+          <div class="android-device-launchers">
+            <button type="button" id="android-files-entry"><span class="android-launch-symbol" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h7l5 5v1m-5-6v5h5M10 13h11m-3-3 3 3-3 3m3 3H10m3-3-3 3 3 3"/></svg></span>文件传输</button>
+            <button type="button" id="android-watch"><span class="android-launch-symbol" aria-hidden="true"><i class="icon icon-eye"></i></span>观看模式</button>
+            <button type="button" id="android-terminal-entry"><span class="android-launch-symbol" aria-hidden="true"><i class="icon icon-terminal"></i></span>终端</button>
+            <button type="button" id="android-more-entry"><span class="android-launch-symbol" aria-hidden="true"><i class="icon icon-grid"></i></span>更多</button>
+          </div>
+        </section>
+        <section id="android-quick-start" class="android-quick-start" aria-labelledby="android-quick-title">
+          <h2 id="android-quick-title">快速启动</h2>
+          <div id="android-quick-apps" class="android-quick-apps"></div>
+          <button type="button" class="button quiet android-labeled-button" id="android-quick-add"><i class="icon icon-add" aria-hidden="true"></i>添加应用</button>
+        </section>
+        <div class="android-setting-group android-device-actions" role="group" aria-label="设备管理">
+          <button type="button" class="android-setting-row android-device-action" id="android-favorite" hidden><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.5 4.8 13.3a4.6 4.6 0 0 1 6.5-6.5l.7.7.7-.7a4.6 4.6 0 0 1 6.5 6.5Z"/></svg><span>收藏设备</span></button>
+          <button type="button" class="android-setting-row android-device-action" id="android-rename" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 20 5.2-1.1L20 8.1a2.2 2.2 0 0 0 0-3.1l-1-1a2.2 2.2 0 0 0-3.1 0L5.1 14.8 4 20Zm9.5-13.5 4 4"/></svg>重命名</button>
+          <button type="button" class="android-setting-row android-device-action android-delete" id="android-remove" aria-haspopup="dialog"><i class="icon icon-trash" aria-hidden="true"></i>删除设备</button>
+        </div>
+      </section>
+
+      <div class="host-panel" hidden>
+        <p id="host-description"></p><div id="code-area"><output id="invite-code"></output><button type="button" id="copy-button"></button></div>
+        <button type="button" id="create-button" disabled></button><button type="button" id="accessibility-button" hidden></button>
+      </div>
+
+      <section class="session-strip" aria-label="连接状态" data-state="">
+        <div class="strip-indicator" aria-hidden="true"><i></i></div>
+        <div class="status-copy" role="status"><strong id="status-title">等待连接</strong><span id="status-detail">画面和操作通过 P2P 直连传输。</span></div>
+        <button class="button danger compact" id="stop-home" type="button" hidden>结束会话</button>
+      </section>
+
+      <nav class="android-nav" aria-label="主导航">
+        <button type="button" data-page="devices" aria-current="page"><span class="nav-indicator" aria-hidden="true"><i class="icon icon-monitor"></i></span>设备</button>
+        <button type="button" data-page="assist"><span class="nav-indicator" aria-hidden="true"><i class="icon icon-link"></i></span>协助</button>
+        <button type="button" data-page="profile"><span class="nav-indicator" aria-hidden="true"><i class="icon icon-settings"></i></span>设置</button>
+      </nav>
+    </main>
+
+    <main class="remote" id="remote" hidden>
+      <div hidden>
+        <span id="route-label">正在连接</span><span id="permission-label">查看</span>
+        <button type="button" id="right-click" aria-pressed="false" hidden>下次触碰使用右键</button>
+        <button type="button" id="keys-button" aria-expanded="false" hidden>键盘</button>
+        <button type="button" id="fullscreen-button">全屏</button>
+        <button type="button" id="stop-remote">断开</button>
+      </div>
+      <div class="key-bar" id="key-bar" hidden>
+        <button type="button" data-key="Escape">Esc</button><button type="button" data-key="Tab">Tab</button><button type="button" data-key="Enter">Enter</button><button type="button" data-key="Backspace">⌫</button><button type="button" data-key="ArrowLeft">←</button><button type="button" data-key="ArrowUp">↑</button><button type="button" data-key="ArrowDown">↓</button><button type="button" data-key="ArrowRight">→</button>
+        <input id="touch-typing" aria-label="远程文本输入" placeholder="输入文字" inputmode="text" autocomplete="off" autocapitalize="none" spellcheck="false">
+      </div>
+      <div class="stage" id="stage" tabindex="0" aria-label="远程画面">
+        <div id="android-network-overlay" aria-label="网络状态" hidden></div>
+        <div class="stage-message" id="stage-message" role="status">等待对方开始共享屏幕…</div>
+        <video id="remote-video" autoplay playsinline muted hidden></video>
+        <canvas id="remote-canvas" hidden></canvas>
+      </div>
+      <p class="android-rotate-hint" role="status">横屏后可操作电脑</p>
+    </main>
+  </div>
+
+  <dialog id="about-dialog" aria-labelledby="about-title"><div class="dialog-heading"><h2 id="about-title">关于</h2><button class="dialog-close" type="button" id="about-close" aria-label="关闭关于"><i class="icon icon-close" aria-hidden="true"></i></button></div><div class="about-card">
+              <div class="about-brands"><img src="logo.png" alt="闪控 Logo"><span aria-hidden="true"></span><img src="developer-logo.png" alt="炽阳001 开发者 Logo"></div>
+              <h2>闪控</h2><p>版本 <span id="about-version">—</span></p>
+              <dl><div><dt>开发者</dt><dd>炽阳001</dd></div>
+              <div><dt>B站主页</dt><dd><a href="https://space.bilibili.com/404891612">炽阳001 的个人空间 ↗</a></dd></div>
+              <div><dt>GitHub 仓库</dt><dd><a href="https://github.com/Chiyang001?tab=repositories">Chiyang001 的仓库 ↗</a></dd></div></dl>
+            </div></dialog>
+  <dialog id="appearance-dialog" aria-labelledby="appearance-title">
+    <div class="dialog-heading"><h2 id="appearance-title">外观</h2><button type="button" class="dialog-close" id="appearance-close" aria-label="关闭外观设置"><i class="icon icon-close" aria-hidden="true"></i></button></div>
+    <fieldset class="appearance-options" aria-label="颜色模式">
+      <label><span>跟随系统</span><input name="appearance" value="system" type="radio" checked></label>
+      <label><span>浅色</span><input name="appearance" value="light" type="radio"></label>
+      <label><span>深色</span><input name="appearance" value="dark" type="radio"></label>
+    </fieldset>
+  </dialog>
+
+  <dialog id="android-device-info" aria-labelledby="android-device-info-title" class="android-utility-dialog">
+    <div class="dialog-heading"><h2 id="android-device-info-title">设备详情</h2><button type="button" class="dialog-close" data-close-tool aria-label="关闭设备详情"><i class="icon icon-close" aria-hidden="true"></i></button></div>
+    <dl id="android-device-specifications" class="android-specifications"></dl>
+    <div class="dialog-actions"><button type="button" class="button secondary" data-close-tool>返回设备主页</button></div>
+  </dialog>
+
+  <dialog id="android-more-tools" aria-labelledby="android-more-title" class="android-utility-dialog">
+    <div class="dialog-heading"><h2 id="android-more-title">更多工具</h2><button type="button" class="dialog-close" data-close-tool aria-label="关闭更多工具"><i class="icon icon-close" aria-hidden="true"></i></button></div>
+    <div class="android-more-header"><button class="android-text-button" id="android-edit-tool-order" type="button" aria-pressed="false">调整顺序</button></div>
+    <div class="android-setting-group" id="android-more-list"></div>
+  </dialog>
+
+  <dialog id="android-quick-picker" aria-labelledby="android-quick-picker-title" class="android-utility-dialog">
+    <div class="dialog-heading"><h2 id="android-quick-picker-title">添加应用</h2><button type="button" class="dialog-close" data-close-tool aria-label="关闭应用列表"><i class="icon icon-close" aria-hidden="true"></i></button></div>
+    <label class="field-title" for="android-quick-search">搜索电脑应用</label>
+    <input id="android-quick-search" type="search" autocomplete="off">
+    <div id="android-quick-catalog" class="android-quick-catalog"></div>
+  </dialog>
+
+  <dialog id="android-device-command" aria-labelledby="android-device-command-title" class="android-utility-dialog">
+    <form id="android-device-command-form">
+      <div class="dialog-heading"><h2 id="android-device-command-title">唤醒设备</h2><button type="button" class="dialog-close" data-close-tool aria-label="关闭"><i class="icon icon-close" aria-hidden="true"></i></button></div>
+      <p id="android-device-command-note"></p>
+      <div id="android-wake-address" class="account-field">
+        <label class="field-title" for="android-wake-mac">有线网卡 MAC 地址</label>
+        <input id="android-wake-mac" autocomplete="off" autocapitalize="characters" maxlength="17" placeholder="AA:BB:CC:DD:EE:FF">
+      </div>
+      <div class="dialog-actions"><button type="button" class="button quiet" data-close-tool>取消</button><button type="submit" class="button primary" id="android-device-command-confirm">确认</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="android-file-panel" aria-labelledby="android-file-title" class="android-utility-dialog android-transfer-panel">
+    <div class="dialog-heading"><h2 id="android-file-title">文件传输</h2><button type="button" class="dialog-close" data-close-tool aria-label="关闭文件传输"><i class="icon icon-close" aria-hidden="true"></i></button></div>
+    <p id="android-file-status" role="status"></p>
+    <div class="android-transfer-actions">
+      <button class="button secondary" type="button" id="android-send-media">发送照片和视频</button>
+      <button class="button secondary" type="button" id="android-send-file">发送文件</button>
+      <button class="button quiet" type="button" id="android-download-file">从电脑下载</button>
+    </div>
+    <input id="android-media-picker" type="file" accept="image/*,video/*" hidden>
+    <input id="android-file-picker" type="file" hidden>
+    <section class="android-transfer-group"><h3 id="android-transferring-title">传输中（0）</h3><ul id="android-transferring"></ul></section>
+    <section class="android-transfer-group"><h3 id="android-received-title">已接收（0）</h3><ul id="android-received"></ul></section>
+    <section class="android-transfer-group"><h3 id="android-sent-title">已发送（0）</h3><ul id="android-sent"></ul></section>
+    <p>手机接收目录　Download</p>
+    <p id="android-file-folder" hidden></p>
+  </dialog>
+
+  <dialog id="android-file-browser" aria-labelledby="android-browser-title" class="android-utility-dialog">
+    <div class="dialog-heading"><h2 id="android-browser-title">从电脑下载</h2><button class="dialog-close" type="button" data-close-tool aria-label="关闭文件浏览器"><i class="icon icon-close" aria-hidden="true"></i></button></div>
+    <nav id="android-folder-name" aria-label="当前路径"></nav>
+    <div id="android-folder-entries"></div>
+    <div id="android-browser-pages" hidden></div>
+  </dialog>
+
+  <dialog id="android-terminal-panel" aria-labelledby="android-terminal-title" class="android-utility-dialog android-terminal-panel">
+    <header class="android-terminal-heading">
+      <h2 id="android-terminal-title">PowerShell</h2>
+      <button type="button" class="dialog-close" id="android-terminal-close" aria-label="关闭终端"><i class="icon icon-close" aria-hidden="true"></i></button>
+    </header>
+    <div id="android-terminal-output" aria-label="远程 PowerShell"></div>
+    <p id="android-terminal-status" role="status"></p>
+  </dialog>
+
+  <dialog id="device-action-dialog" aria-labelledby="device-action-title">
+    <form id="device-action-form">
+      <div class="dialog-heading"><h2 id="device-action-title">重命名设备</h2></div>
+      <div class="account-field" id="device-name-field">
+        <label class="field-title" for="device-name">设备名称</label>
+        <input id="device-name" autocomplete="off" maxlength="60" aria-describedby="device-action-error">
+      </div>
+      <p id="device-remove-warning" hidden></p>
+      <p class="field-error" id="device-action-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button quiet" id="device-action-cancel" autofocus>取消</button>
+        <button type="submit" class="button primary" id="device-action-confirm">保存名称</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="settings-dialog" aria-labelledby="server-dialog-title">
+    <form id="settings-form">
+      <div class="dialog-heading"><h2 id="server-dialog-title">连接服务器</h2><button type="button" class="dialog-close" id="close-settings" aria-label="关闭"><i class="icon icon-close" aria-hidden="true"></i></button></div>
+      <p id="server-help">两台设备需要使用同一个信令地址。你也可以填写自己部署的信令服务器地址。</p>
+      <label for="server-url" class="field-title">信令地址</label>
+      <input id="server-url" type="url" placeholder="wss://remote.example.com/ws" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="server-help server-error" required>
+      <p class="field-error" id="server-error" role="alert" hidden></p>
+      <button type="submit" class="button primary">保存地址</button>
+    </form>
+  </dialog>
+
+  <dialog id="account-dialog" aria-labelledby="account-dialog-title">
+    <form id="account-form">
+      <div class="dialog-heading"><h2 id="account-dialog-title">登录闪控</h2><button type="button" class="dialog-close" id="account-close" aria-label="关闭"><i class="icon icon-close" aria-hidden="true"></i></button></div>
+      <div class="account-field">
+        <label class="field-title" for="account-email">邮箱</label>
+        <input id="account-email" type="email" autocomplete="email" autocapitalize="none" maxlength="254" required>
+      </div>
+      <div class="account-field">
+        <label class="field-title" for="account-password">密码</label>
+        <input id="account-password" type="password" autocomplete="current-password" placeholder="至少 8 个字符" minlength="8" maxlength="128" required>
+      </div>
+      <div class="account-field" id="account-code-fields" hidden>
+        <p class="account-code-hint" id="account-code-hint"></p>
+        <label class="field-title" for="account-code">邮箱验证码</label>
+        <div class="account-code-row">
+          <input id="account-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" aria-describedby="account-code-hint">
+          <button class="button quiet compact" id="account-resend" type="button">重新发送</button>
+        </div>
+      </div>
+      <p class="field-error" id="account-form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="button quiet" id="account-mode" type="button">注册账号</button>
+        <button class="button primary" id="account-submit" type="submit">登录</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="approval-dialog">
+    <div class="dialog-heading"><h2>收到协助请求</h2></div>
+    <p id="approval-description">允许后，对方可以看到你正在共享的屏幕。</p>
+    <div class="dialog-actions"><button type="button" class="button quiet" id="deny-button">拒绝</button><button type="button" class="button secondary" id="approve-button">仅共享画面</button><button type="button" class="button primary" id="approve-control-button">允许远程操控</button></div>
+  </dialog>
+  <dialog id="remote-close-dialog" aria-labelledby="remote-close-title" aria-describedby="remote-close-detail">
+    <div class="dialog-heading"><h2 id="remote-close-title">退出远控</h2></div>
+    <p id="remote-close-detail"></p>
+    <form class="dialog-actions" method="dialog">
+      <button class="button quiet" type="submit" value="cancel" autofocus>取消</button>
+      <button class="button primary" type="submit" value="confirm">退出远控</button>
+    </form>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

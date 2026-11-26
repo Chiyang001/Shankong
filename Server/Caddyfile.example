@@ -1,0 +1,11 @@
+signal.example.com {
+	@signaling path /ws /healthz
+	handle @signaling {
+		reverse_proxy 127.0.0.1:8787 {
+			header_up X-Forwarded-For {http.request.remote.host}
+		}
+	}
+	handle {
+		respond 404
+	}
+}
