@@ -3,7 +3,7 @@
 const { spawn } = require('node:child_process');
 const { existsSync } = require('node:fs');
 const { createServer } = require('node:http');
-const { connect } = require('node:net');
+const { connect, isIP } = require('node:net');
 
 const physicalTimeout = 4500;
 const fallbackTimeout = 2500;
@@ -181,4 +181,25 @@ async function configureSignalingRoute(session, helper, { url, directHost }) {
   }
 }
 
-module.exports = { configureSignalingRoute };
+// A VPN can resolve the built-in STUN hostname to a synthetic IP. Keep the
+// advertised hostname and also try the packaged IP for this same service.
+function stunFallbackUrls(config, signalUrl, servers) {
+  if (!config.url || !isIP(config.directHost || '') || !Array.isArray(servers)) return [];
+  const endpoint = new URL(config.url);
+  if (endpoint.pathname === '/') endpoint.pathname = '/ws';
+  if (signalUrl !== endpoint.href) return [];
+
+  const address = isIP(config.directHost) === 6 ? '[' + config.directHost + ']' : config.directHost;
+  const advertised = new Set(servers.flatMap(server => [server?.urls].flat()));
+  const extra = new Set();
+  for (const url of advertised) {
+    if (typeof url !== 'string') continue;
+    const match = /^stun:([a-z0-9.-]+)(:\d{1,5})?$/i.exec(url);
+    if (!match || match[1].toLowerCase() !== endpoint.hostname) continue;
+    const fallback = 'stun:' + address + (match[2] || '');
+    if (!advertised.has(fallback)) extra.add(fallback);
+  }
+  return [...extra];
+}
+
+module.exports = { configureSignalingRoute, stunFallbackUrls };

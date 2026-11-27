@@ -3,6 +3,20 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 require('../client/session.js');
+const { stunFallbackUrls } = require('../windows-signaling-route.cjs');
+
+test('adds the packaged IP only for plain STUN on the built-in signaling host', () => {
+  const config = { url: 'wss://signal.example.com', directHost: '192.0.2.7' };
+  const url = config.url + '/ws';
+  const servers = [{ urls: ['stun:signal.example.com:3478', 'stuns:signal.example.com:5349',
+    'stun:other.example.com:8888', 'turn:signal.example.com:3478'] }];
+  assert.deepEqual(stunFallbackUrls(config, url, servers), ['stun:192.0.2.7:3478']);
+  assert.deepEqual(stunFallbackUrls(config, url + '/other', servers), []);
+  assert.deepEqual(stunFallbackUrls(config, url, [...servers, { urls: 'stun:192.0.2.7:3478' }]), []);
+  assert.deepEqual(stunFallbackUrls({ ...config, directHost: '' }, url, servers), []);
+  assert.deepEqual(stunFallbackUrls({ ...config, directHost: '2001:db8::1' }, url,
+    [{ urls: 'stun:signal.example.com' }]), ['stun:[2001:db8::1]']);
+});
 
 test('gives on-link host UDP candidates a head start, then releases the other direct paths', async () => {
   const remote = '192.0.2.23';

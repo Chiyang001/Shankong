@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('flashNative', {
   platform: 'windows',
   lanPaths: peers => ipcRenderer.invoke('network:lan-paths', peers),
+  stunFallbackUrls: (url, servers) => ipcRenderer.invoke('network:stun-fallback', url, servers),
   viewerKeys: enabled => ipcRenderer.send('viewer:keys', enabled === true),
   setViewerSession: enabled => ipcRenderer.send('viewer:session', enabled === true),
   setViewerClipboard: enabled => ipcRenderer.send('viewer:clipboard', enabled === true),

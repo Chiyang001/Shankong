@@ -11,7 +11,7 @@ const { hostname } = require('node:os');
 const { basename, extname, join, relative, resolve } = require('node:path');
 const { createHostDetails } = require('./windows-host-details.cjs');
 const { createRemoteTools } = require('./windows-remote-tools.cjs');
-const { configureSignalingRoute } = require('./windows-signaling-route.cjs');
+const { configureSignalingRoute, stunFallbackUrls } = require('./windows-signaling-route.cjs');
 
 const appUrl = 'flash://app/index.html';
 const { lanPaths } = require('./windows-lan-route.cjs');
@@ -643,6 +643,8 @@ function registerBridge() {
   ipcMain.on('capture:dismiss-notice', event => { if (fromNotice(event)) remoteNotice.close(); });
   ipcMain.on('capture:stop-from-notice', event => { if (approved && fromNotice(event)) stopLocally(); });
   ipcMain.handle('network:lan-paths', (event, peers) => ownsEvent(event) ? lanPaths(peers) : { local: [], matches: {} });
+  ipcMain.handle('network:stun-fallback', (event, url, servers) =>
+    ownsEvent(event) ? stunFallbackUrls(signalingConfig, url, servers) : []);
   ipcMain.on('viewer:keys', (event, enabled) => {
     if (!ownsEvent(event)) return;
     if (!enabled || !window.isFocused()) { stopViewerKeys(); return; }
@@ -1200,8 +1202,15 @@ if (primaryInstance) app.whenReady().then(async () => {
       ((captureGrant?.expires > Date.now() || (approved && displayChange?.expires > Date.now())) &&
         powerMonitor.getSystemIdleState(1) !== 'locked');
   };
-  session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin, details) =>
-    permits(contents, permission, requestingOrigin, details));
+  session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
+    // Chromium consults audio-capture status before gathering ICE candidates
+    // on non-default adapters. Actual media requests still go through permits().
+    if (permission === 'media' && details.mediaType === 'audio') {
+      return contents === window?.webContents && details.isMainFrame && isAppOrigin(requestingOrigin) &&
+        Boolean(viewerScope || captureGrant?.expires > Date.now() || approved);
+    }
+    return permits(contents, permission, requestingOrigin, details);
+  });
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
     callback(permits(contents, permission, details.requestingUrl, details)));
   registerBridge();

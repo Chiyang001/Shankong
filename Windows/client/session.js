@@ -194,7 +194,12 @@
           clearTimeout(this.openTimer);
           this.ready = true;
           this.ticket = message.ticket;
-          this.ice = Array.isArray(message.iceServers) ? message.iceServers : [];
+          this.ice = stunServers(Array.isArray(message.iceServers) ? message.iceServers : []);
+          if (this.native.stunFallbackUrls && this.ice.length) {
+            const urls = await this.native.stunFallbackUrls(this.url, this.ice).catch(() => []);
+            if (this.closed) return;
+            if (urls.length) this.ice.push({ urls });
+          }
           this.notify(message.type);
           if (message.type === 'joined') {
             this.preparePeer();
@@ -486,9 +491,9 @@
       this.nativeStop = this.native.onCaptureStopped?.(capturedEnded);
       window.addEventListener('flash-capture-ended', capturedEnded);
       try {
-        this.preparePeer();
         const sourceId = await this.native.prepareCapture(this.control, this.pairing?.type === 'accept-device');
         if (this.closed) return;
+        this.preparePeer();
         if (this.captureMode === 'video') {
           let stream;
           if (!this.native.startSystemAudio && this.peerSupportsAudio && this.audioSharingAllowed?.()) {
@@ -775,7 +780,7 @@
 
     preparePeer() {
       this.preparedPeer ??= new RTCPeerConnection({
-        iceServers: stunServers(this.ice), bundlePolicy: 'max-bundle', iceCandidatePoolSize: 1,
+        iceServers: this.ice, bundlePolicy: 'max-bundle', iceCandidatePoolSize: 1,
       });
     }
 
