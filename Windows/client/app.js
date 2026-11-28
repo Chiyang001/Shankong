@@ -101,6 +101,19 @@
   }
 
   let frameCheck, firstFrameCheck;
+  function watchFirstFrame(session) {
+    clearTimeout(firstFrameCheck);
+    const phase = session.phase, stream = video.srcObject;
+    if (!phase?.connected || !stream || video.readyState >= 2) return;
+    firstFrameCheck = setTimeout(() => {
+      const channel = phase.controlChannel;
+      if (active !== session || session.phase !== phase || video.srcObject !== stream || video.readyState >= 2 ||
+          (session.capturePath !== 'native' && !phase.rtpHevc) || channel?.readyState !== 'open') return;
+      try { channel.send(JSON.stringify({ type: 'refresh-video', reason: 'no-first-frame' })); }
+      catch { /* The session has ended. */ }
+    }, phase.rtpHevc ? 4000 : 2500);
+  }
+
   function checkFrameAfterClick() {
     if (video.hidden || frameCheck || !active?.phase?.connected || active.capturePath === 'native') return;
     const session = active, phase = active.phase, stream = video.srcObject;
@@ -242,6 +255,7 @@
           : (session.control ? '对方可以查看并操作屏幕。' : '对方仅可查看屏幕。');
         setStatus(`${session.role === 'controller' ? '已连接' : '共享中'} · ${route}`, detail, 'connected');
         revealVideo();
+        if (session.role === 'controller') watchFirstFrame(session);
         desktop?.connected();
         if (session.deviceTool && !session.toolOpened) {
           clearTimeout(session.toolTimer);
@@ -256,14 +270,7 @@
       case 'video':
         video.srcObject = data;
         video.play().catch(() => {});
-        clearTimeout(firstFrameCheck);
-        firstFrameCheck = setTimeout(() => {
-          const channel = session.phase?.controlChannel;
-          if (active !== session || video.srcObject !== data || video.readyState >= 2 ||
-              session.capturePath !== 'native' || channel?.readyState !== 'open') return;
-          try { channel.send(JSON.stringify({ type: 'refresh-video', reason: 'no-first-frame' })); }
-          catch { /* The session has ended. */ }
-        }, 2500);
+        watchFirstFrame(session);
         break;
       case 'privacy-state':
         desktop?.syncPrivacy();

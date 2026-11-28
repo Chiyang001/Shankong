@@ -51,7 +51,15 @@
       const lines = [route + ' · ' + duration.slice(duration[0] ? 0 : 1).map(n => String(n).padStart(2, '0')).join(':'),
         '屏幕采集 ' + (path || '—'), '往返延迟 ' + (Number.isFinite(rtt) ? Math.round(rtt * 1000) + ' ms' : '—'),
         '画面尺寸 ' + (size[0] ? size.join(' × ') : '—')];
-      if (inbound) {
+      if (phase.hevc?.active) {
+        const { fps, mbps } = phase.hevc.metrics();
+        lines.push('视频编码 HEVC · Windows 原生');
+        if (fps !== undefined) lines.push('帧率 ' + fps + ' fps');
+        if (mbps !== undefined) lines.push('接收码率 ' + mbps.toFixed(1) + ' Mbps');
+        previousNetwork = null;
+      } else if (inbound) {
+        const codec = report.get(inbound.codecId)?.mimeType?.split('/')[1];
+        if (codec) lines.push('视频编码 ' + codec);
         if (Number.isFinite(inbound.framesPerSecond)) lines.push('帧率 ' + Math.round(inbound.framesPerSecond) + ' fps');
         if (previousNetwork?.id === inbound.id && inbound.timestamp > previousNetwork.timestamp) {
           const rate = Math.max(0, (inbound.bytesReceived - previousNetwork.bytesReceived) * 8 / (inbound.timestamp - previousNetwork.timestamp));

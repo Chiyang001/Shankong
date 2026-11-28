@@ -703,15 +703,47 @@ body.windows {
 .windows .remote-info { min-width: 0; }
 .windows #remote-logo { width: 21px; height: 21px; border-radius: 4px; }
 .windows #remote-title { max-width: 170px; margin-right: 2px; color: var(--remote-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.remote-display { display: inline-flex; align-items: center; gap: 2px; min-width: 0; padding-left: 6px; border-left: 1px solid var(--remote-line); }
-.remote-desktop-tabs { display: flex; gap: 2px; max-width: min(42vw, 420px); min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.remote-desktop-item { display: flex; align-items: center; flex: none; padding-right: 3px; }
-.remote-desktop-item.selected { box-shadow: inset 0 -2px var(--remote-text); }
-.remote-desktop-tab { flex: none; padding: 0 6px; min-height: 31px; border: 0; background: transparent; color: var(--remote-muted); font-size: 12px; }
-.remote-desktop-tab:not(:disabled):hover { color: var(--remote-text); background: #414141; }
-.remote-desktop-tab[aria-pressed="true"] { color: var(--remote-text); }
+.remote-display { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding-left: 8px; border-left: 1px solid var(--remote-line); }
+.remote-desktop-tabs {
+  display: flex;
+  gap: 5px;
+  max-width: min(42vw, 420px);
+  min-width: 0;
+  padding-block: 2px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.remote-desktop-item {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding-right: 4px;
+  border-radius: 10px;
+  background: #373737;
+  color: #dadada;
+}
+.remote-desktop-item:has(.remote-desktop-tab:hover:not(:disabled)) { background: #444444; color: var(--remote-text); }
+.remote-desktop-item.selected { background: #153f58; color: #f0f8ff; }
+.remote-desktop-tab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 6px 0 9px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.remote-desktop-tab .desktop-icon { width: 15px; height: 15px; color: #75bddf; }
+.remote-desktop-item.selected .desktop-icon { color: #8cd6f6; }
 .remote-desktop-tab[aria-pressed="true"]:disabled { opacity: 1; }
-.remote-desktop-close { display: grid; flex: none; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--remote-text); }
+.remote-desktop-close { display: grid; flex: none; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; }
+.remote-desktop-item button:focus-visible { outline-offset: -2px; }
 .remote-desktop-close::before, .remote-desktop-close::after {
   content: '';
   grid-area: 1 / 1;
@@ -723,7 +755,7 @@ body.windows {
 .remote-desktop-close::after { transform: rotate(-45deg); }
 .remote-desktop-close[hidden] { display: none; }
 .remote-desktop-close:disabled { color: var(--remote-muted); opacity: .75; }
-.remote-desktop-close:hover:not(:disabled) { background: #494949; color: var(--remote-text); }
+.remote-desktop-close:hover:not(:disabled) { background: #ffffff24; color: var(--remote-text); }
 .remote-elapsed { color: var(--remote-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .windows .route { padding: 3px 6px; border: 1px solid var(--remote-line); border-radius: 4px; background: var(--remote-surface); color: var(--remote-muted); }
 .windows #route-label[data-connected="true"] { color: #efefef; }
@@ -885,7 +917,8 @@ button[aria-pressed="true"] .remote-toggle::after { transform: translateX(12px);
 
 .windows .remote :is(#fullscreen-button, #stop-remote, #permission-label) { display: none; }
 .windows #remote-menu-stop { color: #ff7777; }
-.windows #remote-new-desktop { flex: none; display: grid; place-items: center; width: 29px; min-height: 31px; padding: 0; border: 0; box-shadow: none; background: transparent; }
+.windows .remote #remote-new-desktop { flex: none; display: grid; place-items: center; width: 30px; min-height: 32px; padding: 0; border: 0; border-radius: 9px; box-shadow: none; background: transparent; }
+.windows .remote #remote-new-desktop:hover:not(:disabled) { background: #3f3f3f; }
 .remote-add-icon { position: relative; display: block; width: 14px; height: 14px; }
 .remote-add-icon::before, .remote-add-icon::after { content: ''; position: absolute; inset: 6px 1px; background: currentColor; }
 .remote-add-icon::after { transform: rotate(90deg); }

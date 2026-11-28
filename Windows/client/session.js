@@ -30,6 +30,23 @@
     return sender.setParameters(parameters);
   }
 
+  function isHevcCodec(codec) {
+    return codec.mimeType.toLowerCase() === 'video/h265';
+  }
+
+  function preferHevc(transceiver, endpoint) {
+    const codecs = endpoint.getCapabilities?.('video')?.codecs;
+    if (!transceiver?.setCodecPreferences || !codecs?.some(isHevcCodec)) return;
+    try {
+      transceiver.setCodecPreferences([...codecs.filter(isHevcCodec), ...codecs.filter(codec => !isHevcCodec(codec))]);
+    } catch { /* Keep the engine's codec order if it rejects the preferences. */ }
+  }
+
+  function prefersHevc(sdp) {
+    const payload = /^m=video \d+ \S+ (\d+)/m.exec(sdp)?.[1];
+    return Boolean(payload && new RegExp(`^a=rtpmap:${payload} H265/90000\\r?$`, 'im').test(sdp));
+  }
+
   function setVideoStartBitrate(sdp, kbps) {
     const separator = sdp.includes('\r\n') ? '\r\n' : '\n';
     const hint = 'x-google-start-bitrate=' + kbps;
@@ -212,7 +229,9 @@
                 ? (await this.native.getDeviceDetails())?.name : await this.native.getLocalDeviceName?.();
               if (typeof name === 'string') controllerName = name.slice(0, 80);
             } catch { /* The host can display a generic device label. */ }
-            await this.send({ type: 'knock', challenge: this.challenge, separateCursor: this.native.platform === 'windows',
+            this.canReceiveHevc = await FlashHevc.canReceive();
+            if (this.closed) return;
+            await this.send({ hevc: this.canReceiveHevc, type: 'knock', challenge: this.challenge, separateCursor: this.native.platform === 'windows',
               remoteCursor: this.native.platform === 'android', captureState: true,
               desktopTabs: ['android', 'windows'].includes(this.native.platform), controllerName, startViewOnly: this.startViewOnly === true,
               clipboard: !!this.native.receiveClipboard, clipboardBridge: !!this.native.clipboardSelection && !!globalThis.FlashClipboardBridge,
@@ -574,6 +593,7 @@
         this.peerStartedViewOnly = message.startViewOnly === true;
         this.peerSupportsFiles = message.files === true;
         this.peerSupportsAudio = message.audio === true;
+        this.peerHevc = message.hevc === true && !!this.native.startHevc && typeof MediaStreamTrackProcessor === 'function';
         this.peerFastPointer = message.fastPointer === true;
         this.remoteCursor = message.remoteCursor === true;
         this.separateCursor = message.separateCursor === true;
@@ -679,6 +699,7 @@
         }).join('\n');
       }
       if (type === 'answer' && this.role === 'host' && phase.videoSender) {
+        phase.rtpHevc = prefersHevc(sdp);
         const quality = this.videoQuality ?? FlashSession.defaultVideoQuality;
         const height = quality.resolution || phase.videoSender.track.getSettings().height || 1080;
         const start = (localNetwork ? 6500 : 2500) * Math.min(1, (height / 1080) ** 2);
@@ -730,7 +751,12 @@
       const phase = this.makePeer(message.epoch);
       await this.setPeerDescription(phase, 'offer', message);
       if (this.closed || this.phase !== phase) return;
-      await phase.pc.setLocalDescription(await phase.pc.createAnswer());
+      for (const transceiver of phase.pc.getTransceivers()) {
+        if (transceiver.receiver.track.kind === 'video') preferHevc(transceiver, RTCRtpReceiver);
+      }
+      const answer = await phase.pc.createAnswer();
+      phase.rtpHevc = prefersHevc(answer.sdp);
+      await phase.pc.setLocalDescription(answer);
       if (this.phase !== phase || this.closed) return;
       await this.send({ type: 'answer', epoch: phase.epoch, interfaces: phase.network?.local, sdp: directSdp(phase.pc.localDescription.sdp) });
       await this.flushLocal(phase);
@@ -756,7 +782,10 @@
       } else {
         for (const track of this.stream.getTracks()) {
           const sender = phase.pc.addTrack(track, this.stream);
-          if (track.kind === 'video') phase.videoSender = sender;
+          if (track.kind === 'video') {
+            phase.videoSender = sender;
+            preferHevc(phase.pc.getTransceivers().find(transceiver => transceiver.sender === sender), RTCRtpSender);
+          }
         }
       }
       await phase.pc.setLocalDescription(await phase.pc.createOffer());
@@ -809,7 +838,8 @@
           } catch { /* Older WebViews manage their own playout buffer. */ }
         }
         if (this.phase === phase && this.role === 'controller' && this.captureMode === 'video' && event.track.kind === 'video') {
-          this.notify('video', event.streams[0] || new MediaStream([event.track]));
+          phase.rtpStream = event.streams[0] || new MediaStream([event.track]);
+          if (!phase.hevc?.active) this.notify('video', phase.rtpStream);
         }
       });
       return phase;
@@ -823,6 +853,13 @@
         channel.addEventListener('message', event => this.receiveControl(phase, event.data));
         channel.addEventListener('close', () => this.connectionChanged(phase));
         this.markConnected(phase);
+      } else if (channel.label === 'flash-hevc' && this.role === 'controller' && this.canReceiveHevc) {
+        phase.hevc?.close();
+        phase.hevc = FlashHevc.receive(channel, () => phase.rtpStream,
+          stream => this.notify('video', stream), shown => {
+            phase.hevc = null;
+            if (shown && !this.closed && this.phase === phase && phase.connected && phase.rtpStream) this.notify('video', phase.rtpStream);
+          });
       } else if (channel.label === 'flash-pointer' && this.control && !phase.pointerChannel) {
         phase.pointerChannel = channel;
         if (this.role === 'host') channel.addEventListener('message', event => this.receiveControl(phase, event.data, true));
@@ -884,9 +921,57 @@
         void this.reportVirtualDesktops(phase);
         phase.desktopTimer ??= setInterval(() => void this.reportVirtualDesktops(phase), 1500);
       }
+      if (this.peerHevc) void this.startHevc(phase);
       this.notify('connected', 'direct');
       this.setClipboardViewing(this.clipboardViewOnly ?? !!this.startViewOnly);
       this.sendFrame();
+    }
+
+    async startHevc(phase) {
+      try {
+        await phase.shareReady;
+        if (!this.peerHevc || (phase.rtpHevc && !phase.hevcRtpFailed) || !phase.connected || this.phase !== phase ||
+            this.closed || phase.hevc || phase.adjustingQuality || phase.switchingDisplay || !phase.videoSender?.track) return;
+        const sender = phase.videoSender;
+        const quality = this.videoQuality || FlashSession.defaultVideoQuality;
+        const setActive = active => {
+          phase.hevcSwitch = (phase.hevcSwitch || Promise.resolve()).catch(() => {}).then(() => {
+            if (this.closed || this.phase !== phase || phase.pc.signalingState === 'closed' || (!active && !phase.connected)) return;
+            const params = sender.getParameters();
+            if (!params.encodings.length || params.encodings[0].active === active) return;
+            params.encodings[0].active = active;
+            return sender.setParameters(params);
+          });
+          return phase.hevcSwitch;
+        };
+        const channel = phase.pc.createDataChannel('flash-hevc');
+        phase.hevc = FlashHevc.send(channel, this.native, sender.track, quality, videoBitrate(quality, sender.track),
+          () => setActive(false), () => {
+            phase.hevc = null;
+            void setActive(true).catch(() => {
+              if (phase.connected && this.phase === phase && !this.closed) this.routeTimeout(phase);
+            });
+          });
+      } catch (error) { console.warn('HEVC 通道未启动', error.message); }
+    }
+
+    async recoverHevcRtp(phase) {
+      phase.hevcRtpFailed = true;
+      try {
+        const sender = phase.videoSender;
+        const params = sender.getParameters();
+        const codec = params.codecs.find(codec => codec.mimeType === 'video/VP8') ||
+          params.codecs.find(codec => /^video\/(?:H264|VP9|AV1)$/i.test(codec.mimeType));
+        if (!codec || !params.encodings[0]) throw Error('没有可用的兼容视频编码');
+        params.encodings[0].codec = codec;
+        await sender.setParameters(params);
+      } catch (error) {
+        console.warn('HEVC 视频轨回退失败', error.message);
+        if (this.phase === phase && phase.connected && this.native.compatibilityFrame) {
+          await this.switchDisplay(phase, this.displayIndex, true, true);
+        }
+      }
+      void this.startHevc(phase);
     }
 
     setClipboardViewing(viewOnly) {
@@ -1251,6 +1336,8 @@
       const quality = qualityOverride ?? this.videoQuality;
       try {
         if (sender && (refresh || index !== this.displayIndex)) {
+          phase.hevc?.close();
+          await phase.hevcSwitch;
           const sourceId = await this.native.prepareDisplay(index, compatibility);
           prepared = Boolean(sourceId);
           if (prepared) {
@@ -1287,6 +1374,7 @@
       } finally {
         phase.switchingDisplay = false;
         phase.refreshingSameDisplay = false;
+        if (!phase.adjustingQuality && this.peerHevc) void this.startHevc(phase);
         this.flushVideoQuality(phase);
         if (!ok) replacement?.getTracks().forEach(track => track.stop());
         if (!qualityOverride) {
@@ -1314,6 +1402,8 @@
       phase.adjustingQuality = true;
       let ok = false;
       try {
+        phase.hevc?.close();
+        await phase.hevcSwitch;
         if (resolution > 1080 && this.acceleratedTracks?.has(sender.track)) {
           // Keep the existing native high-resolution route when leaving the faster I420 capture range.
           if (!await this.switchDisplay(phase, this.displayIndex, true, false, message)) return;
@@ -1324,6 +1414,7 @@
       } catch { /* The capture or encoder may reject the requested limits. */ }
       finally {
         phase.adjustingQuality = false;
+        if (this.peerHevc) void this.startHevc(phase);
         if (phase.controlChannel.readyState === 'open') {
           try {
             const { width, height, frameRate } = sender.track.getSettings();
@@ -1440,6 +1531,11 @@
       if (message?.type === 'launch-app') { void this.applyAppLaunch(phase, message); return; }
       if (message?.type === 'refresh-video') {
         const missingFirstFrame = message.reason === 'no-first-frame' && this.peerCaptureState;
+        if (missingFirstFrame && phase.rtpHevc && !phase.hevcRtpFailed && phase.videoSender &&
+            !phase.screenBusy && !phase.switchingDisplay && !phase.adjustingQuality) {
+          void this.recoverHevcRtp(phase);
+          return;
+        }
         if ((this.control || missingFirstFrame) && this.native.compatibilityFrame &&
             !phase.screenBusy && !phase.switchingDisplay && !phase.adjustingQuality &&
             (!phase.lastVideoRefresh || performance.now() - phase.lastVideoRefresh > 10000)) {
@@ -1544,6 +1640,7 @@
       clearTimeout(phase.timer);
       clearTimeout(phase.retryTimer);
       phase.connected = false;
+      phase.hevc?.close();
       this.clearMoves(phase);
       clearTimeout(phase.clipboardTimer);
       phase.clipboard?.setEnabled(false);

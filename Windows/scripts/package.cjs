@@ -48,6 +48,7 @@ async function main() {
   const { packager } = await import('@electron/packager');
   const resources = ['FlashInput.exe', 'FlashClipboard.exe', 'FlashTerminal.exe', 'FlashTerminalViewer.exe', 'FlashDirectSocket.exe',
     'FlashDisplay.exe', 'FlashScreen.exe', 'FlashAudio.exe', 'FlashIdentity.exe'].map(name => join(root, 'native', 'bin', name));
+  resources.push(join(root, '..', 'LICENSE'), require('./build-hevc.cjs').buildHevc(architecture));
   if (installer) resources.push(join(root, 'native', 'bin', 'FlashLogin.exe'));
   let driverDirectory;
   try {

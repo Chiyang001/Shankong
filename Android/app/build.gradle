@@ -14,8 +14,8 @@ android {
         applicationId 'app.shankong.remote'
         minSdk 26
         targetSdk 36
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 2
+        versionName '0.1.1'
         buildConfigField 'String', 'SIGNAL_URL', groovy.json.JsonOutput.toJson(signalUrl.get())
         buildConfigField 'String', 'SIGNAL_CONNECT_HOST', groovy.json.JsonOutput.toJson(signalConnectHost.get())
     }
@@ -33,8 +33,10 @@ dependencies {
 // Android owns its layout and reuses the connection and account client.
 def sharedClient = rootProject.file('../Windows/client')
 def sharedAssets = tasks.register('syncSharedClient', Sync) {
-    from sharedClient
-    include 'app.js', 'account.js', 'crypto.js', 'session.js', 'transfer.js', 'clipboard.js', 'terminal.js', 'assist-code.js', 'assist-code.css', 'logo.png', 'developer-logo.png', 'about.css'
+    from(rootProject.file('../LICENSE'))
+    from(sharedClient) {
+        include 'app.js', 'account.js', 'crypto.js', 'hevc.js', 'session.js', 'transfer.js', 'clipboard.js', 'terminal.js', 'assist-code.js', 'assist-code.css', 'logo.png', 'developer-logo.png', 'about.css'
+    }
     into layout.buildDirectory.dir('generated/shankongClient')
     doFirst {
         if (!new File(sharedClient, 'app.js').isFile()) {

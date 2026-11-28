@@ -4,6 +4,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('flashNative', {
   platform: 'windows',
+  startHevc: (...args) => ipcRenderer.invoke('hevc:start', ...args),
+  encodeHevc: (id, pixels) => ipcRenderer.invoke('hevc:frame', id, pixels),
+  stopHevc: id => ipcRenderer.send('hevc:stop', id),
   lanPaths: peers => ipcRenderer.invoke('network:lan-paths', peers),
   stunFallbackUrls: (url, servers) => ipcRenderer.invoke('network:stun-fallback', url, servers),
   viewerKeys: enabled => ipcRenderer.send('viewer:keys', enabled === true),

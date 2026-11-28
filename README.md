@@ -12,10 +12,10 @@
 
 | 平台 | 下载文件 | 适用场景 |
 | --- | --- | --- |
-| Windows x64 | `Shankong-0.1.0-Windows-x64-Setup.exe` | 推荐安装。内置虚拟显示驱动，启动时请求管理员权限 |
-| Windows x64 | `Shankong-0.1.0-Windows-x64-Portable.zip` | 解压运行。使用虚拟屏或超级屏时需预装驱动，并以管理员权限启动 |
-| Windows ARM64 | `Shankong-0.1.0-Windows-arm64-Portable.zip` | Windows ARM 设备。被控端的虚拟屏和超级屏需要 x64 安装版的驱动 |
-| Android | `Shankong-0.1.0-Android-Universal.apk` | Android 8.0 及以上。安装同一个 APK 即可 |
+| Windows x64 | `Shankong-0.1.1-Windows-x64-Setup.exe` | 推荐安装。内置虚拟显示驱动，启动时请求管理员权限 |
+| Windows x64 | `Shankong-0.1.1-Windows-x64-Portable.zip` | 解压运行。使用虚拟屏或超级屏时需预装驱动，并以管理员权限启动 |
+| Windows ARM64 | `Shankong-0.1.1-Windows-arm64-Portable.zip` | Windows ARM 设备。被控端的虚拟屏和超级屏需要 x64 安装版的驱动 |
+| Android | `Shankong-0.1.1-Android-Universal.apk` | Android 8.0 及以上。安装同一个 APK 即可 |
 
 ## 快速开始
 
@@ -32,16 +32,24 @@
 
 屏幕和输入数据通过 WebRTC P2P 传输。服务端负责账号、设备在线状态和信令。如果网络无法建立直连，客户端会提示连接失败。
 
+## 视频编码
+
+Windows 被控端和主控端均支持 WebRTC H.265 时，闪控优先使用 H.265 视频轨。视频轨无法使用 H.265 时，如果主控端能用 WebCodecs 解码 HEVC，闪控还可通过数据通道发送 Windows Media Foundation 编码的 HEVC 码流。主控端确认解出首帧后，闪控暂停兼容视频轨的编码。HEVC 不可用时，画面使用兼容视频编码。Windows 的连接详情和 Android 的网络信息可查看当前编码。
+
 ## 从源码构建
 
 保留 `Windows`、`Android`、`Server` 三个目录的相对位置，Android 会同步其中的共享客户端代码。源码构建首次使用时需要填写信令地址。自建服务使用同一个 WSS 地址，例如 `wss://signal.example.com/ws`。
 
 | 模块 | 环境与入口 |
 | --- | --- |
-| [Windows](Windows/README.md) | Windows、Node.js 22.12+、.NET Framework 4.x。运行 `npm ci` 和 `npm run package:installer`，安装版另需 NSIS 3.11+ |
+| [Windows](Windows/README.md) | Windows、Node.js 22.12+、.NET Framework 4.x、MinGW-w64。运行 `npm ci` 和 `npm run package:installer`，安装版另需 NSIS 3.11+ |
 | [Android](Android/README.md) | JDK 17 或 21、Android SDK Platform 36。运行 `gradlew.bat :app:assembleRelease`，发布前使用自己的密钥签名 |
 | [Server](Server/README.md) | Node.js 22.13+。运行 `npm ci` 和 `npm start`，公网配置见部署说明 |
 
 ## 第三方组件
 
 Windows x64 使用 Amyuni Technologies 的 USB Mobile Monitor Virtual Display 驱动。安装包保留原始驱动和许可，详细说明见 [Windows 虚拟显示](Windows/README.md#虚拟显示)。Android 终端使用 xterm.js 及其适配扩展，许可随组件保存在源码目录中。
+
+## 许可证
+
+闪控的原创代码使用 [MIT 许可证](LICENSE)。随项目分发的第三方组件沿用各自的许可。

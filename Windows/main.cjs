@@ -8,7 +8,8 @@ const { createSocket } = require('node:dgram');
 const { existsSync, readFileSync } = require('node:fs');
 const { readFile, writeFile, rename } = require('node:fs/promises');
 const { hostname } = require('node:os');
-const { basename, extname, join, relative, resolve } = require('node:path');
+const { basename, join } = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 const { createHostDetails } = require('./windows-host-details.cjs');
 const { createRemoteTools } = require('./windows-remote-tools.cjs');
 const { configureSignalingRoute, stunFallbackUrls } = require('./windows-signaling-route.cjs');
@@ -24,15 +25,6 @@ const clientRoot = join(__dirname, 'client');
 const logo = join(clientRoot, 'logo.png');
 const hostDetails = createHostDetails();
 const windowBackground = () => nativeTheme.shouldUseDarkColors ? '#161616' : '#f7f7f7';
-const mimeTypes = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.png': 'image/png',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2',
-};
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; " +
   "media-src 'self' blob:; connect-src wss: ws:; object-src 'none'; base-uri 'none'; form-action 'none'; " +
   "frame-src 'none'; frame-ancestors 'none'";
@@ -151,6 +143,12 @@ async function createVirtualDisplay(valid) {
   }
 }
 const { createScreenReader } = require('./windows-screen-reader.cjs');
+const { createHevcEncoder } = require('./windows-hevc.cjs');
+let hevcEncoder;
+function stopHevcEncoder() {
+  hevcEncoder?.worker.close();
+  hevcEncoder = undefined;
+}
 const screenReaders = new Map();
 let capturedSource;
 let captureGrant;
@@ -226,28 +224,6 @@ function ownsEvent(event) {
   return ownsFrame(event.senderFrame) && event.sender === window.webContents;
 }
 
-async function serveClient(request) {
-  if (request.method !== 'GET' || !isAppOrigin(request.url)) return new Response(null, { status: 403 });
-
-  try {
-    const pathname = decodeURIComponent(new URL(request.url).pathname);
-    const localPath = resolve(clientRoot, `.${pathname === '/' ? '/index.html' : pathname}`);
-    const clientPath = relative(clientRoot, localPath);
-    const type = mimeTypes[extname(localPath)];
-    if (!clientPath || clientPath.startsWith('..') || !type) return new Response(null, { status: 404 });
-
-    const content = await readFile(localPath);
-    return new Response(content, { headers: {
-      'Content-Type': type,
-      'Content-Security-Policy': csp,
-      'Referrer-Policy': 'no-referrer',
-      'X-Content-Type-Options': 'nosniff',
-    } });
-  } catch {
-    return new Response(null, { status: 404 });
-  }
-}
-
 function stopAudio() {
   const helper = audioProcess;
   audioProcess = undefined;
@@ -260,6 +236,7 @@ function closeScreenReader(sourceId) {
 }
 
 function stopCapture(reason) {
+  stopHevcEncoder();
   stopAudio();
   for (const sourceId of screenReaders.keys()) closeScreenReader(sourceId);
   capturedSource = undefined;
@@ -839,6 +816,24 @@ function registerBridge() {
       helper.once('exit', done);
     });
   });
+  const canEncode = event => ownsEvent(event) && approved && lockEligible && powerMonitor.getSystemIdleState(1) !== 'locked';
+  ipcMain.handle('hevc:start', (event, width, height, fps, bitrate, format) => {
+    if (!canEncode(event)) return null;
+    stopHevcEncoder();
+    const helper = join(app.isPackaged ? process.resourcesPath : join(__dirname, 'native', 'bin', process.arch), 'FlashHevc.exe');
+    const worker = createHevcEncoder(helper, width, height, fps, bitrate, format);
+    hevcEncoder = { id: randomUUID(), worker };
+    return hevcEncoder.id;
+  });
+  ipcMain.handle('hevc:frame', async (event, id, pixels) => {
+    const encoder = hevcEncoder;
+    if (!encoder || encoder.id !== id || !canEncode(event)) return null;
+    const units = await encoder.worker.encode(pixels);
+    return hevcEncoder === encoder && canEncode(event) ? units : null;
+  });
+  ipcMain.on('hevc:stop', (event, id) => {
+    if (ownsEvent(event) && hevcEncoder?.id === id) stopHevcEncoder();
+  });
   ipcMain.handle('capture:prepare', prepareCapture);
   ipcMain.handle('capture:compat-frame', async (event, sourceId, resolution = 1080, cursor = false, raw = false, framerate = 1) => {
     const sizes = { 480: 854, 720: 1280, 1080: 1920, 1440: 2560, 2160: 3840 };
@@ -1159,8 +1154,21 @@ function openWindow() {
   });
   const mainWindow = window;
   mainWindow.on('closed', () => { window = undefined; });
-  mainWindow.loadURL(appUrl).catch((error) => {
-    if (!closing && !mainWindow.isDestroyed()) dialog.showErrorBox('闪控无法启动', error.message);
+  const isClosing = () => closing || quitting || mainWindow.isDestroyed();
+  async function loadHome() {
+    try {
+      await mainWindow.loadURL(appUrl);
+    } catch (error) {
+      if (isClosing()) return;
+      if (error.code !== 'ERR_FAILED') throw error;
+      await delay(300);
+      if (!isClosing()) await mainWindow.loadURL(appUrl);
+    }
+  }
+  void loadHome().catch((error) => {
+    if (isClosing()) return;
+    dialog.showErrorBox('闪控无法启动', '无法读取本机的闪控首页。请重新安装闪控，或将便携版完整解压到本地文件夹后再启动。\n\n' + error.message);
+    app.quit();
   });
 }
 
@@ -1194,7 +1202,15 @@ if (primaryInstance) app.whenReady().then(async () => {
   nativeTheme.on('updated', () => {
     if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground());
   });
-  protocol.handle('flash', serveClient);
+  protocol.registerSource('flash', {
+    routes: [{
+      match: { host: 'app' },
+      source: {
+        type: 'directory', root: clientRoot,
+        headers: { 'Content-Security-Policy': csp, 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' },
+      },
+    }],
+  });
   const permits = (contents, permission, requestingOrigin, details) => {
     if (contents !== window?.webContents || !isAppOrigin(requestingOrigin) ||
         !details.isMainFrame || !appPermissions.has(permission)) return false;

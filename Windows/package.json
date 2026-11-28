@@ -1,6 +1,6 @@
 {
   "name": "flash-remote-windows",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "闪控 Windows 客户端",
   "main": "main.cjs",
@@ -9,14 +9,15 @@
   },
   "scripts": {
     "build:native": "node scripts/build-native.cjs",
-    "start": "npm run build:native && electron .",
+    "start": "npm run build:native && node scripts/build-hevc.cjs && electron .",
     "package": "npm run build:native && node scripts/package.cjs x64",
     "package:installer": "npm run build:native && node scripts/package.cjs x64 --installer",
     "package:arm64": "npm run build:native && node scripts/package.cjs arm64",
-    "check": "node --check main.cjs && node --check windows-remote-tools.cjs && node --check windows-signaling-route.cjs && node --check preload.cjs && node --check remote-notice-preload.cjs && node --check scripts/build-native.cjs && node --check scripts/package.cjs && node --check client/crypto.js && node --check client/session.js && node --check client/transfer.js && node --check client/terminal.js && node --check client/account.js && node --check client/desktop.js && node --check client/app.js && node --check client/remote-notice.js && npm run build:native"
+    "check": "node --check main.cjs && node --check windows-remote-tools.cjs && node --check windows-signaling-route.cjs && node --check preload.cjs && node --check remote-notice-preload.cjs && node --check scripts/build-native.cjs && node --check scripts/package.cjs && node --check client/crypto.js && node --check windows-hevc.cjs && node --check client/hevc.js && node --check client/session.js && node --check client/transfer.js && node --check client/terminal.js && node --check client/account.js && node --check client/desktop.js && node --check client/app.js && node --check client/remote-notice.js && npm run build:native"
   },
   "devDependencies": {
     "@electron/packager": "20.3.0",
     "electron": "45.4.1"
-  }
+  },
+  "license": "MIT"
 }

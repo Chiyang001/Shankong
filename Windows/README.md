@@ -14,7 +14,7 @@ Windows 客户端可以连接其他 Windows 电脑，也可以向 Windows 或 An
 
 ## 构建
 
-需要 Windows、Node.js 22.12 或更高版本以及系统 .NET Framework 4.x。输入组件使用 Windows 自带的 C# 编译器构建，客户端使用 Electron。
+需要 Windows、Node.js 22.12 或更高版本、系统 .NET Framework 4.x，以及可编译 C++17 的 MinGW-w64。原生 HEVC 组件链接 Windows Media Foundation。当前架构可使用 PATH 中的 `g++`；跨架构构建可将 `LLVM_MINGW_BIN` 指向 llvm-mingw 的 `bin` 目录。输入组件使用 Windows 自带的 C# 编译器构建，客户端使用 Electron。
 
 ```powershell
 npm.cmd ci
@@ -35,7 +35,7 @@ x64 和 ARM64 便携目录分别生成在 `dist/FlashRemote-win32-x64` 和 `dist
 npm.cmd run package:installer
 ```
 
-安装程序生成在 `dist/闪控-0.1.0-x64-安装程序.exe`。打包时会校验驱动原包的 SHA-256。
+安装程序生成在 `dist/闪控-0.1.1-x64-安装程序.exe`。打包时会校验驱动原包的 SHA-256。
 
 构建时可用 `SHANKONG_SIGNAL_URL` 指定预设的 WSS 信令地址。`SHANKONG_SIGNAL_CONNECT_HOST` 可选，用于同一服务的直连地址，客户端仍按原 WSS 域名验证 TLS。源码构建默认由用户在客户端填写连接地址。
 

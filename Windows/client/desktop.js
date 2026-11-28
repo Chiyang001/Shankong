@@ -173,7 +173,7 @@
           const tab = document.createElement('button');
           tab.type = 'button';
           tab.className = 'remote-desktop-tab';
-          tab.textContent = '桌面' + (i + 1);
+          tab.append(deviceIcon(), '桌面' + (i + 1));
           tab.addEventListener('click', () => requestDesktop('switch', i));
           const close = document.createElement('button');
           close.type = 'button';
@@ -983,6 +983,16 @@
         const rtt = pair?.currentRoundTripTime;
         $('remote-stats-rtt').textContent = Number.isFinite(rtt) ? `${Math.round(rtt * 1000)} ms` : '—';
         const inbound = [...report.values()].find(row => row.type === 'inbound-rtp' && row.kind === 'video');
+        const hevc = phase.hevc?.active;
+        $('remote-stats-codec').textContent = hevc ? 'HEVC · Windows 原生' : report.get(inbound?.codecId)?.mimeType?.split('/')[1] || '—';
+        if (hevc) {
+          const { fps, mbps } = phase.hevc.metrics();
+          $('remote-stats-fps').textContent = fps === undefined ? '—' : fps + ' fps';
+          $('remote-stats-bitrate').textContent = mbps === undefined ? '—' : mbps.toFixed(1) + ' Mbps';
+          $('remote-stats-loss').textContent = '—';
+          lastStats = null;
+          return;
+        }
         if (!inbound) return;
         $('remote-stats-fps').textContent = Number.isFinite(inbound.framesPerSecond) ? `${Math.round(inbound.framesPerSecond)} fps` : '—';
         const total = inbound.packetsReceived + Math.max(inbound.packetsLost, 0);
