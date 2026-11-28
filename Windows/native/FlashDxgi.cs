@@ -85,7 +85,7 @@ internal sealed class FlashDxgi : IDisposable
     private readonly CopyTexture copy;
     private readonly MapTexture map;
     private readonly UnmapTexture unmap;
-    private bool hasFrame;
+    private bool hasFrame, pointerSeparate;
 
     private FlashDxgi(IntPtr device, IntPtr context, IntPtr duplication, int width, int height)
     {
@@ -167,7 +167,7 @@ internal sealed class FlashDxgi : IDisposable
         }
     }
 
-    public bool Capture(uint timeout, Action<IntPtr, int> consume)
+    public bool Capture(uint timeout, Func<bool> cursorOnDisplay, Action<IntPtr, int> consume)
     {
         IntPtr resource;
         FrameInfo info;
@@ -177,6 +177,9 @@ internal sealed class FlashDxgi : IDisposable
         IntPtr texture = IntPtr.Zero;
         try
         {
+            if (!hasFrame || info.LastMouseUpdateTime != 0) pointerSeparate = info.PointerVisible != 0;
+            // Some adapters draw the pointer in the desktop image. Fall back before emitting that frame.
+            if (!pointerSeparate && cursorOnDisplay()) return false;
             // Mouse-only notifications do not change the pixels when the pointer is rendered by the viewer.
             if (hasFrame && info.LastPresentTime == 0) return true;
             Guid id = TextureId;

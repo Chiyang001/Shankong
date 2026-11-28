@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, clipboard, globalShortcut, desktopCapturer, dialog, ipcMain, Menu,
+const { app, BrowserWindow, clipboard, globalShortcut, dialog, ipcMain, Menu,
   nativeTheme, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray } = require('electron');
 const { spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
@@ -28,7 +28,7 @@ const windowBackground = () => nativeTheme.shouldUseDarkColors ? '#161616' : '#f
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; " +
   "media-src 'self' blob:; connect-src wss: ws:; object-src 'none'; base-uri 'none'; form-action 'none'; " +
   "frame-src 'none'; frame-ancestors 'none'";
-const appPermissions = new Set(['display-capture', 'fullscreen', 'local-network', 'local-network-access', 'loopback-network']);
+const appPermissions = new Set(['fullscreen', 'local-network', 'local-network-access', 'loopback-network']);
 
 let window;
 let generation = 0;
@@ -235,6 +235,19 @@ function closeScreenReader(sourceId) {
   screenReaders.delete(sourceId);
 }
 
+function openScreenReader(bounds) {
+  const dir = app.isPackaged ? process.resourcesPath : join(__dirname, 'native', 'bin');
+  return createScreenReader(join(dir, 'FlashScreen.exe'), bounds);
+}
+
+function screenCaptureBounds(display, maxWidth, maxHeight) {
+  const rect = screen.dipToScreenRect(null, display.bounds);
+  const scale = Math.min(1, maxWidth / Math.max(rect.width, rect.height),
+    maxHeight / Math.min(rect.width, rect.height));
+  return [rect.x, rect.y, rect.width, rect.height,
+    Math.max(2, 2 * Math.floor(rect.width * scale / 2)), Math.max(2, 2 * Math.floor(rect.height * scale / 2))];
+}
+
 function stopCapture(reason) {
   stopHevcEncoder();
   stopAudio();
@@ -406,30 +419,17 @@ function sendWakePacket(mac) {
   });
 }
 
-async function prepareCapture(event, control, sameAccount) {
+function prepareCapture(event, control, sameAccount) {
   if (!ownsEvent(event) || approved || captureGrant || displayOperation || displayCleanup ||
       powerMonitor.getSystemIdleState(1) === 'locked') {
     throw new Error('当前无法共享本机屏幕。');
   }
 
   generation += 1;
-  const primary = screen.getPrimaryDisplay();
-  const grant = { displayId: primary.id, control: control === true, sameAccount: sameAccount === true, expires: 0 };
-  captureGrant = grant;
-  try {
-    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
-    const source = sources.find((item) => item.display_id === String(primary.id)) ||
-      (screen.getAllDisplays().length === 1 && sources.length === 1 ? sources[0] : undefined);
-    if (!source || captureGrant !== grant || !ownsEvent(event) || screen.getPrimaryDisplay().id !== grant.displayId) {
-      throw new Error('无法读取本机主显示器。');
-    }
-    grant.source = source.id;
-    grant.expires = Date.now() + 8000;
-    return source.id;
-  } catch (error) {
-    if (captureGrant === grant) captureGrant = undefined;
-    throw error;
-  }
+  const { id } = screen.getPrimaryDisplay();
+  const source = `display:${id}`;
+  captureGrant = { displayId: id, source, control: control === true, sameAccount: sameAccount === true, expires: Date.now() + 8000 };
+  return source;
 }
 
 function orderedDisplays() {
@@ -661,10 +661,12 @@ function registerBridge() {
   });
   ipcMain.handle('device:local-preview', async event => {
     if (!ownsEvent(event) || powerMonitor.getSystemIdleState(1) === 'locked') return null;
-    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 640, height: 360 } });
-    const primary = sources.find(source => source.display_id === String(screen.getPrimaryDisplay().id)) ?? sources[0];
-    if (!primary || primary.thumbnail.isEmpty()) return null;
-    return 'data:image/jpeg;base64,' + primary.thumbnail.toJPEG(65).toString('base64');
+    const reader = openScreenReader(screenCaptureBounds(screen.getPrimaryDisplay(), 640, 360));
+    try {
+      const frame = await reader.read();
+      if (!frame || !ownsEvent(event) || powerMonitor.getSystemIdleState(1) === 'locked') return null;
+      return 'data:image/jpeg;base64,' + frame.bytes.toString('base64');
+    } finally { reader.close(); }
   });
   ipcMain.handle('app:version', event => ownsEvent(event) ? app.getVersion() : undefined);
   ipcMain.handle('app:signal-url', event => ownsEvent(event) ? signalingConfig.url : undefined);
@@ -847,19 +849,14 @@ function registerBridge() {
     const id = selectedDisplay();
     const display = screen.getAllDisplays().find(item => item.id === id);
     if (!display || powerMonitor.getSystemIdleState(1) === 'locked') return null;
-    const rect = screen.dipToScreenRect(null, display.bounds);
-    const scale = Math.min(1, sizes[resolution] / Math.max(rect.width, rect.height),
-      resolution / Math.min(rect.width, rect.height));
-    const bounds = [rect.x, rect.y, rect.width, rect.height,
-      Math.max(2, 2 * Math.floor(rect.width * scale / 2)), Math.max(2, 2 * Math.floor(rect.height * scale / 2))];
+    const bounds = screenCaptureBounds(display, sizes[resolution], resolution);
     if (cursor === true) bounds.push('cursor');
     if (raw === true && resolution <= 1080) bounds.push('raw');
     const key = bounds.join(',');
     let entry = screenReaders.get(sourceId);
     if (!entry || entry.reader.ended || entry.key !== key) {
       entry?.reader.close();
-      const dir = app.isPackaged ? process.resourcesPath : join(__dirname, 'native', 'bin');
-      entry = { key, reader: createScreenReader(join(dir, 'FlashScreen.exe'), bounds) };
+      entry = { key, reader: openScreenReader(bounds) };
       screenReaders.set(sourceId, entry);
     }
     const epoch = generation;
@@ -962,7 +959,7 @@ function registerBridge() {
     if (!ownsEvent(event) || !approved) return 0;
     return Math.min(16, orderedDisplays().length);
   });
-  ipcMain.handle('capture:display-prepare', async (event, index, sameDisplay) => {
+  ipcMain.handle('capture:display-prepare', (event, index, sameDisplay) => {
     if (!ownsEvent(event) || !approved || powerMonitor.getSystemIdleState(1) === 'locked' ||
         !Number.isInteger(index) || index < 0 || index >= 16 || displayChange?.expires > Date.now()) {
       throw new Error('无法切换显示器。');
@@ -970,23 +967,11 @@ function registerBridge() {
     const target = sameDisplay === true ? orderedDisplays().find(d => d.id === displayId) : orderedDisplays()[index];
     if (!target) return null;
     if (displayChange?.source && displayChange.source !== capturedSource) closeScreenReader(displayChange.source);
-    const change = { displayId: target.id, sameDisplay: target.id === displayId, expires: Date.now() + 8000 };
-    displayChange = change;
-    if (sameDisplay && capturedSource) {
-      change.source = capturedSource;
-      return capturedSource;
-    }
-    if (inputProcess?.stdin.writable) inputProcess.stdin.write('reset\n');
-    try {
-      const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
-      const source = sources.find(item => item.display_id === String(target.id));
-      if (!source || displayChange !== change || !approved) throw new Error('显示器已断开。');
-      change.source = source.id;
-      return source.id;
-    } catch (error) {
-      if (displayChange === change) displayChange = undefined;
-      throw error;
-    }
+    const source = `display:${target.id}`;
+    displayChange = { displayId: target.id, source, sameDisplay: target.id === displayId, expires: Date.now() + 8000 };
+    if (source === capturedSource) closeScreenReader(source);
+    else if (inputProcess?.stdin.writable) inputProcess.stdin.write('reset\n');
+    return source;
   });
   ipcMain.handle('capture:display-finish', (event, apply) => {
     if (!ownsEvent(event) || !approved || !displayChange) throw new Error('无法切换显示器。');
@@ -1211,13 +1196,8 @@ if (primaryInstance) app.whenReady().then(async () => {
       },
     }],
   });
-  const permits = (contents, permission, requestingOrigin, details) => {
-    if (contents !== window?.webContents || !isAppOrigin(requestingOrigin) ||
-        !details.isMainFrame || !appPermissions.has(permission)) return false;
-    return permission !== 'display-capture' ||
-      ((captureGrant?.expires > Date.now() || (approved && displayChange?.expires > Date.now())) &&
-        powerMonitor.getSystemIdleState(1) !== 'locked');
-  };
+  const permits = (contents, permission, requestingOrigin, details) =>
+    contents === window?.webContents && isAppOrigin(requestingOrigin) && details.isMainFrame && appPermissions.has(permission);
   session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
     // Chromium consults audio-capture status before gathering ICE candidates
     // on non-default adapters. Actual media requests still go through permits().

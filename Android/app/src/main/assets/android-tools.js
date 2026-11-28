@@ -713,7 +713,10 @@
     volume.min = '0';
     volume.max = '100';
     volume.value = Number.isFinite(preferences.volume) ? preferences.volume : 100;
+    const updateVolumeFill = () => volume.style.setProperty('--range-progress', volume.valueAsNumber / Number(volume.max));
+    updateVolumeFill();
     volume.addEventListener('input', () => {
+      updateVolumeFill();
       preferences.volume = Number(volume.value);
       $('remote-video').volume = preferences.volume / 100;
       savePreferences();

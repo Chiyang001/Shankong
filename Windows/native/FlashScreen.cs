@@ -82,6 +82,14 @@ internal static class FlashScreen
     [DllImport("gdi32", EntryPoint="GetObjectW")] private static extern int GetBitmap(IntPtr bitmap, int size, out BitmapInfo info);
     [DllImport("user32")] private static extern bool DrawIconEx(IntPtr dc, int x, int y, IntPtr icon, int w, int h, uint step, IntPtr brush, uint flags);
 
+    private static bool CursorOnDisplay(int[] bounds)
+    {
+        var cursor = new CursorInfo { Size = Marshal.SizeOf(typeof(CursorInfo)) };
+        return GetCursorInfo(ref cursor) && cursor.Flags == 1 &&
+            cursor.X >= bounds[0] && cursor.X < bounds[0] + bounds[2] &&
+            cursor.Y >= bounds[1] && cursor.Y < bounds[1] + bounds[3];
+    }
+
     private static void DrawCursor(IntPtr dc, int[] bounds)
     {
         var cursor = new CursorInfo { Size = Marshal.SizeOf(typeof(CursorInfo)) };
@@ -181,13 +189,14 @@ internal static class FlashScreen
                 int[] x = tryDxgi && accelerated.Width != width ? Enumerable.Range(0, width).Select(i => i * accelerated.Width / width * 4).ToArray() : null;
                 int[] y = tryDxgi && accelerated.Height != height ? Enumerable.Range(0, height).Select(i => i * accelerated.Height / height).ToArray() : null;
                 Action<IntPtr, int> convert = (data, pitch) => ConvertToI420(data, pitch, width, height, pixels, x, y);
+                Func<bool> cursorOnDisplay = () => CursorOnDisplay(bounds);
                 int request;
                 while ((request = input.ReadByte()) >= 1 && request <= 144)
                 {
                     clock.Wait(request);
                     if (tryDxgi)
                     {
-                        if (accelerated.Capture((uint)(request == 1 ? 30 : Math.Max(6, 1000 / request)), convert))
+                        if (accelerated.Capture((uint)(request == 1 ? 30 : Math.Max(6, 1000 / request)), cursorOnDisplay, convert))
                         {
                             output.Write(pixels.Length | unchecked((int)0x80000000));
                             output.Write(pixels);

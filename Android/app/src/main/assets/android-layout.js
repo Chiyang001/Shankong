@@ -665,7 +665,7 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
   function layoutButtons() {
     sizeSlider.value = String(prefs.size || 100);
     const progress = (sizeSlider.valueAsNumber - Number(sizeSlider.min)) / (Number(sizeSlider.max) - Number(sizeSlider.min));
-    sizeSlider.style.setProperty('--size-progress', progress * 100 + '%');
+    sizeSlider.style.setProperty('--range-progress', progress);
     $('android-size-value').textContent = sizeSlider.value + '%';
     mouse.style.setProperty('--mouse-scale', sizeSlider.value / 100);
     for (const key of mouse.querySelectorAll('button')) {

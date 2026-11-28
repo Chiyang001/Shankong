@@ -352,25 +352,39 @@ dialog p { margin: 9px 0 13px; color: var(--muted); font-size: 14px; line-height
 .toast:not([hidden]) { animation: content-in var(--reveal) both; }
 
 .remote {
+  --viewer: var(--canvas);
+  --viewer-surface: var(--surface);
+  --viewer-control: var(--surface-muted);
+  --viewer-line: var(--line);
+  --viewer-ink: var(--ink);
+  --viewer-muted: var(--muted);
+  --viewer-accent: var(--accent);
+  --viewer-selected: var(--accent-wash);
+  --viewer-sidebar: var(--surface-nav);
+  --viewer-handle: var(--viewer-surface);
+  --viewer-danger: var(--device-delete);
+  --tool-width: 69px;
+  --tool-offset: 0px;
+  position: relative; display: flex; flex-direction: column; height: 100vh; height: 100dvh;
+  min-height: 0; overflow: hidden; background: var(--viewer); color: var(--viewer-ink);
+}
+:root[data-theme="dark"] .remote {
   --viewer: #171717;
   --viewer-surface: #212121;
   --viewer-control: #2c2c2c;
   --viewer-line: #484848;
-  --viewer-ink: #f3f3f3;
   --viewer-muted: #cbcbcb;
-  --viewer-accent: #eeeeee;
   --viewer-selected: #3d3d3d;
-  --tool-width: 69px;
-  --tool-offset: 0px;
-  position: relative; display: flex; flex-direction: column; height: 100vh; height: 100dvh;
-  min-height: 0; overflow: hidden; background: var(--viewer); color: var(--viewer-ink); color-scheme: dark;
+  --viewer-sidebar: #171717ed;
+  --viewer-handle: #202020c9;
+  --viewer-danger: #ffb7b9;
 }
 .remote:fullscreen { height: 100%; }
 .remote.android-tools-open { --tool-offset: var(--tool-width); }
 .remote :focus-visible { outline-color: var(--viewer-accent); }
 .stage { position: relative; display: flex; flex: 1; min-height: 0; align-items: center; justify-content: center; overflow: hidden; background: #000; touch-action: none; user-select: none; }
-.stage:focus-visible { outline-offset: -2px; }
-.stage-message { padding: 20px; color: var(--viewer-muted); text-align: center; font-size: 14px; }
+.remote .stage:focus-visible { outline-color: #eee; outline-offset: -2px; }
+.stage-message { padding: 20px; color: #cbcbcb; text-align: center; font-size: 14px; }
 .stage-recovery { position: absolute; z-index: 1; inset: 12px 12px auto; width: fit-content; max-width: calc(100% - 24px); margin: 0 auto; pointer-events: none; text-align: center; font-size: 13px; }
 .stage-recovery:not(:empty) { padding: 7px 12px; border: 1px solid #ffffff4d; border-radius: 12px; color: #f5f5f5; background: #181818ed; }
 .stage video, .stage canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -378,19 +392,19 @@ dialog p { margin: 9px 0 13px; color: var(--muted); font-size: 14px; line-height
 .stage.actual-size video, .stage.actual-size canvas { object-fit: none; }
 .android-rotate-hint { display: none; }
 .android-tools-handle { position: absolute; z-index: 3; top: 50%; right: var(--tool-offset); translate: 0 -50%; display: flex; align-items: center; justify-content: flex-end; width: 44px; height: 64px; padding: 0; border: 0; border-radius: 14px 0 0 14px; background: transparent; color: var(--viewer-ink); }
-.android-tools-handle span { display: grid; place-items: center; width: 22px; height: 52px; border: 1px solid #ffffff42; border-right: 0; border-radius: 13px 0 0 13px; background: #202020c9; }
+.android-tools-handle span { display: grid; place-items: center; width: 22px; height: 52px; border: 1px solid var(--viewer-line); border-right: 0; border-radius: 13px 0 0 13px; background: var(--viewer-handle); }
 .android-tools-handle span::before { content: ""; width: 6px; height: 6px; margin-left: 3px; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(45deg); }
 .android-tools-handle[aria-expanded="true"] span::before { margin-left: 0; margin-right: 3px; transform: rotate(225deg); }
 .android-tools-handle:active span, .android-tools-handle:focus-visible span { background: var(--viewer-selected); }
 .android-tools-handle:focus-visible { outline-offset: -2px; }
-.android-remote-tools { position: absolute; z-index: 3; inset: 0 0 0 auto; display: flex; flex-direction: column; gap: 5px; width: var(--tool-width); padding: 7px 5px; overflow: auto; overscroll-behavior: contain; border-left: 1px solid #ffffff29; background: #171717ed; }
+.android-remote-tools { position: absolute; z-index: 3; inset: 0 0 0 auto; display: flex; flex-direction: column; gap: 5px; width: var(--tool-width); padding: 7px 5px; overflow: auto; overscroll-behavior: contain; border-left: 1px solid var(--viewer-line); background: var(--viewer-sidebar); }
 .android-remote-tools button { display: grid; flex: none; justify-items: center; align-content: center; gap: 4px; min-width: 44px; min-height: 47px; padding: 4px 1px; background: transparent; border: 0; border-radius: 12px; color: var(--viewer-ink); font-size: 11px; }
 .android-remote-tools button:first-child { margin-top: auto; }
 .android-remote-tools button:last-child { margin-bottom: auto; }
 .android-remote-tools button:focus-visible { outline-offset: -2px; }
 .android-remote-tools button, .android-key-tabs button, .android-key-content button { transition: color var(--feedback), background-color var(--feedback), border-color var(--feedback); }
-.android-remote-tools button:active, .android-remote-tools button[aria-expanded="true"] { color: #fff; background: var(--viewer-selected); }
-#stop-remote { color: #ffb7b9; }
+.android-remote-tools button:active, .android-remote-tools button[aria-expanded="true"] { background: var(--viewer-selected); }
+#stop-remote { color: var(--viewer-danger); }
 .android-remote-drawer, .key-bar { position: absolute; overflow: auto; overscroll-behavior: contain; z-index: 3; border: 1px solid var(--viewer-line); background: var(--viewer-surface); box-shadow: 0 7px 23px #0005; }
 .android-remote-drawer:not([hidden]), .key-bar:not([hidden]) { --enter-y: 14px; animation: content-in var(--reveal) both; }
 .android-remote-drawer { inset: 8px calc(var(--tool-width) + 25px) 8px auto; width: min(320px, calc(100% - var(--tool-width) - 33px)); padding: 10px; border-radius: 19px; }
@@ -408,10 +422,10 @@ dialog p { margin: 9px 0 13px; color: var(--muted); font-size: 14px; line-height
 .android-input-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 6px 5px; padding: 3px; gap: 3px; border-radius: 13px; background: var(--viewer); }
 .android-input-modes button { min-width: 0; min-height: 36px; justify-content: center; padding-inline: 4px; border-radius: 10px; text-align: center; }
 .android-input-modes button + button { border: 0; }
-.android-toggle { display: flex; align-items: center; width: 29px; height: 16px; padding: 2px; border: 1px solid #aaaaaa; border-radius: 12px; transition: background-color var(--feedback), border-color var(--feedback); }
+.android-toggle { display: flex; align-items: center; width: 29px; height: 16px; padding: 2px; border: 1px solid var(--outline); border-radius: 12px; transition: background-color var(--feedback), border-color var(--feedback); }
 .android-toggle::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--viewer-ink); transition: transform var(--feedback), background-color var(--feedback); }
 [aria-pressed="true"] .android-toggle { border-color: var(--viewer-accent); background: var(--viewer-accent); }
-[aria-pressed="true"] .android-toggle::before { transform: translateX(14px); background: #212121; }
+[aria-pressed="true"] .android-toggle::before { transform: translateX(14px); background: var(--action-ink); }
 
 .key-bar { inset: auto calc(var(--tool-offset) + 24px) 0 0; z-index: 4; display: grid; gap: 7px; max-height: 79%; padding: 7px 8px 9px; border-radius: 22px 22px 0 0; }
 .android-key-tabs { display: flex; flex: 1; align-items: center; gap: 4px; }
@@ -453,9 +467,30 @@ dialog p { margin: 9px 0 13px; color: var(--muted); font-size: 14px; line-height
 .android-virtual-mouse .repositioning { outline: 2px dashed #dedede; outline-offset: 2px; }
 .android-mouse-sizing:not([hidden]) { display: grid; grid-template-columns: auto minmax(0, 1fr) 4ch; align-items: center; gap: 10px; padding: 0 10px; font-size: 13px; color: var(--viewer-ink); }
 .android-mouse-sizing output { text-align: right; font-variant-numeric: tabular-nums; color: var(--viewer-muted); }
-#android-mouse-size { appearance: none; min-width: 0; width: 100%; height: 36px; min-height: 0; margin: 0; padding: 0; border: 0; background: transparent; }
-#android-mouse-size::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, #eee var(--size-progress), #686868 var(--size-progress)); }
-#android-mouse-size::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border: 2px solid #252525; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px #aaa; }
+.android-remote-drawer input[type="range"] {
+  --range-filled: #3b3b3b;
+  --range-empty: #c7c7c7;
+  --range-thumb: 16px;
+  --range-progress: 0;
+  appearance: none; min-width: 0; width: 100%; height: 36px; min-height: 0;
+  margin: 0; padding: 0; border: 0; background: transparent;
+}
+:root[data-theme="dark"] .android-remote-drawer input[type="range"] {
+  --range-filled: #707070;
+  --range-empty: #a0a0a0;
+}
+.android-remote-drawer input[type="range"]::-webkit-slider-runnable-track {
+  /* The thumb center travels between the track edges minus half the thumb width. */
+  --range-stop: calc(var(--range-progress) * 100% + (0.5 - var(--range-progress)) * var(--range-thumb));
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--range-filled) var(--range-stop), var(--range-empty) var(--range-stop));
+}
+.android-remote-drawer input[type="range"]::-webkit-slider-thumb {
+  appearance: none; width: var(--range-thumb); height: var(--range-thumb); margin-top: -6px;
+  border: 2px solid var(--viewer-accent); border-radius: 50%; background: var(--viewer-surface);
+}
+.android-remote-drawer input[type="range"]:disabled { opacity: .55; }
 .android-mouse-key::before { content: ""; width: 30px; height: 39px; border: 2px solid var(--mouse-line); border-radius: 48% 48% 45% 45% / 33% 33% 41% 41%; background: var(--mouse-body); box-shadow: 0 2px 6px #0004; }
 .android-mouse-key::after { content: ""; position: absolute; top: 10px; width: 10px; height: 9px; border-radius: 7px 2px 2px; background: var(--mouse-mark); }
 .android-mouse-key[data-mouse-button="0"]::after { left: 12px; }
@@ -489,7 +524,7 @@ dialog p { margin: 9px 0 13px; color: var(--muted); font-size: 14px; line-height
   .android-key-content button { min-height: 28px; }
 }
 @media (orientation: portrait) {
-  .android-rotate-hint { position: absolute; inset: auto 0 12px; display: block; width: fit-content; margin-inline: auto; padding: 6px 12px; border-radius: var(--radius-pill); color: var(--viewer-muted); background: #171717b8; text-align: center; font-size: 12px; pointer-events: none; }
+  .android-rotate-hint { position: absolute; inset: auto 0 12px; display: block; width: fit-content; margin-inline: auto; padding: 6px 12px; border-radius: var(--radius-pill); color: #cbcbcb; background: #171717b8; text-align: center; font-size: 12px; pointer-events: none; }
 }
 .remote.android-picture-in-picture > :not(.stage) { display: none; }
 .remote.android-picture-in-picture .stage { display: flex; margin: 0; pointer-events: none; }

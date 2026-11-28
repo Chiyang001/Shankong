@@ -105,11 +105,10 @@ body:has(#android-terminal-panel[open]) { overflow: hidden; }
 #android-browser-pages:not([hidden]) { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; color: var(--muted); font-size: 13px; }
 
 #android-network-overlay { position: absolute; z-index: 2; right: calc(12px + var(--tool-offset)); bottom: 8px; padding: 6px 9px; border-radius: 7px; color: #fff; background: #151515bd; font: 11px/1.45 monospace; white-space: pre; pointer-events: none; }
-#android-remote-volume { width: 100%; min-height: 36px; margin: 0; accent-color: var(--viewer-accent); }
 .stage.actual-size :is(#remote-video, #remote-canvas) { object-fit: none; object-position: center; }
 .stage #android-screen-annotation { position: absolute; inset: 0; touch-action: none; cursor: crosshair; }
 #android-finish-annotation {
   position: absolute; z-index: 2; left: 12px; bottom: 12px; min-height: 44px; padding: 4px 13px;
-  border: 1px solid var(--viewer-line); border-radius: 11px; background: #151515de; color: var(--viewer-ink); font: inherit;
+  border: 1px solid var(--viewer-line); border-radius: 11px; background: var(--viewer-surface); color: var(--viewer-ink); font: inherit;
 }
 .remote.android-picture-in-picture :is(#android-network-overlay, #android-screen-annotation) { display: none; }

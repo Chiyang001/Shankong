@@ -6,14 +6,6 @@
   const SERVER_TIMEOUT = 15000;
   const RECONNECT_DELAY = 4500;
   const resolutionWidths = new Map([[480, 854], [720, 1280], [1080, 1920], [1440, 2560], [2160, 3840]]);
-  function videoConstraints({ resolution, framerate }) {
-    const constraints = { frameRate: { ideal: framerate, max: framerate } };
-    if (resolutionWidths.has(resolution)) {
-      constraints.width = { max: resolutionWidths.get(resolution) };
-      constraints.height = { max: resolution };
-    }
-    return constraints;
-  }
   function videoBitrate({ bitrate, framerate, resolution }, track) {
     if (bitrate) return bitrate * 1000000;
     const height = resolution || track.getSettings().height || 1080;
@@ -279,45 +271,11 @@
       return this.sendChain;
     }
 
-    async captureVideo(sourceId, audio = false, quality) {
-      if (!audio && !this.peerCaptureState && (this.separateCursor || this.remoteCursor) && this.native.compatibilityFrame) {
-        return this.captureCompatibilityVideo(sourceId);
-      }
-      const source = { chromeMediaSource: 'desktop', chromeMediaSourceId: sourceId };
-      const { resolution, framerate } = { ...FlashSession.defaultVideoQuality, ...quality };
-      if (!audio && this.separateCursor && this.native.compatibilityPacing && resolution <= 1080 && framerate >= 60) {
-        const stream = await this.captureCompatibilityVideo(sourceId, true);
-        if (stream) return stream;
-      }
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: audio ? { mandatory: source } : false,
-          video: { mandatory: { ...source, maxWidth: resolutionWidths.get(resolution) || 1920,
-            maxHeight: resolution || 1080, maxFrameRate: framerate } },
-        });
-        const [track] = stream.getVideoTracks();
-        if (!audio && this.remoteCursor && !this.separateCursor && this.native.compatibilityFrame &&
-            ['never', 'motion'].includes(track?.getSettings().cursor)) {
-          try {
-            const fallback = await this.captureCompatibilityVideo(sourceId);
-            stream.getTracks().forEach(item => item.stop());
-            return fallback;
-          } catch { /* Keep the native stream if the compatibility capture is unavailable. */ }
-        }
-        return stream;
-      } catch (error) {
-        if (audio || !this.native.compatibilityFrame ||
-            !['NotReadableError', 'AbortError', 'OverconstrainedError'].includes(error.name)) throw error;
-        return this.captureCompatibilityVideo(sourceId);
-      }
-    }
-
     captureState(track) {
       if (!track) return { cursorInVideo: this.remoteCursor === true };
-      const compatibility = this.compatibilityTracks?.has(track) === true;
       return {
-        capturePath: this.acceleratedTracks?.has(track) ? 'dxgi' : compatibility ? 'compatibility' : 'native',
-        cursorInVideo: compatibility ? this.remoteCursor === true && !this.separateCursor : track.getSettings().cursor !== 'never',
+        capturePath: this.acceleratedTracks?.has(track) ? 'dxgi' : 'compatibility',
+        cursorInVideo: this.remoteCursor === true && !this.separateCursor,
       };
     }
 
@@ -364,7 +322,7 @@
       this.stopSystemAudio?.();
     }
 
-    async captureCompatibilityVideo(sourceId, requireDxgi = false) {
+    async captureVideo(sourceId) {
       const currentQuality = () => this.videoQuality || FlashSession.defaultVideoQuality;
       const paced = this.native.compatibilityPacing === true;
       if (typeof MediaStreamTrackGenerator === 'function' && typeof ImageDecoder === 'function') {
@@ -380,17 +338,18 @@
         const write = async image => {
           if (!image) throw new Error('显示器暂时无法采集。');
           let frame;
-          if (image.data) {
-            this.acceleratedTracks ??= new WeakSet();
-            if (this.acceleratedTracks.has(track) !== (image.accelerated === true)) {
-              if (image.accelerated) this.acceleratedTracks.add(track);
-              else this.acceleratedTracks.delete(track);
-              const phase = this.phase;
-              if (phase?.videoSender?.track === track && phase.controlChannel?.readyState === 'open') {
-                try { phase.controlChannel.send(JSON.stringify({ type: 'capture-state', ...this.captureState(track) })); }
-                catch { /* The captured display can change while reporting its capture path. */ }
-              }
+          this.acceleratedTracks ??= new WeakSet();
+          const accelerated = image.accelerated === true;
+          if (this.acceleratedTracks.has(track) !== accelerated) {
+            if (accelerated) this.acceleratedTracks.add(track);
+            else this.acceleratedTracks.delete(track);
+            const phase = this.phase;
+            if (phase?.videoSender?.track === track && phase.controlChannel?.readyState === 'open') {
+              try { phase.controlChannel.send(JSON.stringify({ type: 'capture-state', ...this.captureState(track) })); }
+              catch { /* The captured display can change while reporting its capture path. */ }
             }
+          }
+          if (image.data) {
             frame = new VideoFrame(image.data, { format: 'I420', codedWidth: image.width, codedHeight: image.height,
               colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false },
               timestamp: timestamp(), transfer: [image.data.buffer] });
@@ -406,16 +365,11 @@
         };
         try {
           try {
-            const image = await read();
-            if (requireDxgi && !image?.accelerated) throw new Error('DXGI 采集不可用。');
-            await write(image);
-          } catch (error) {
-            if (requireDxgi) throw error;
+            await write(await read());
+          } catch {
             raw = false;
             await write(await read());
           }
-          this.compatibilityTracks ??= new WeakSet();
-          this.compatibilityTracks.add(track);
           const stream = new MediaStream([track]);
           const pump = async () => {
             let pending = paced ? null : read().catch(() => null);
@@ -445,7 +399,6 @@
           track.stop();
         }
       }
-      if (requireDxgi) return null;
       const canvas = document.createElement('canvas');
       const context = canvas.getContext('2d', { alpha: false });
       const draw = async () => {
@@ -466,8 +419,6 @@
       const stream = canvas.captureStream(0);
       const track = stream.getVideoTracks()[0];
       track.requestFrame();
-      this.compatibilityTracks ??= new WeakSet();
-      this.compatibilityTracks.add(track);
       let missingSince;
       const next = async () => {
         if (this.closed || track.readyState === 'ended') return;
@@ -514,13 +465,7 @@
         if (this.closed) return;
         this.preparePeer();
         if (this.captureMode === 'video') {
-          let stream;
-          if (!this.native.startSystemAudio && this.peerSupportsAudio && this.audioSharingAllowed?.()) {
-            try { stream = await this.captureVideo(sourceId, true); }
-            catch { /* Share without audio if system loopback is unavailable. */ }
-          }
-          if (this.closed) { stream?.getTracks().forEach(track => track.stop()); return; }
-          stream ??= await this.captureVideo(sourceId);
+          const stream = await this.captureVideo(sourceId);
           if (this.closed) {
             stream.getTracks().forEach(track => track.stop());
             return;
@@ -1323,7 +1268,7 @@
       return true;
     }
 
-    async switchDisplay(phase, index, refresh = false, compatibility = false, qualityOverride) {
+    async switchDisplay(phase, index, refresh = false, sameDisplay = false, qualityOverride) {
       if (!this.native.prepareDisplay || !Number.isInteger(index) || index < 0 || index >= this.displayCount ||
           phase.switchingDisplay || (phase.adjustingQuality && !qualityOverride)) return false;
       phase.switchingDisplay = true;
@@ -1333,20 +1278,17 @@
       let swapped = false;
       let ok = false;
       const sender = phase.pc.getSenders().find(item => item.track?.kind === 'video');
-      const quality = qualityOverride ?? this.videoQuality;
       try {
         if (sender && (refresh || index !== this.displayIndex)) {
           phase.hevc?.close();
           await phase.hevcSwitch;
-          const sourceId = await this.native.prepareDisplay(index, compatibility);
+          const sourceId = await this.native.prepareDisplay(index, sameDisplay);
           prepared = Boolean(sourceId);
           if (prepared) {
-            replacement = compatibility ? await this.captureCompatibilityVideo(sourceId) :
-              await this.captureVideo(sourceId, false, quality);
+            replacement = await this.captureVideo(sourceId);
             if (this.closed || this.phase !== phase) return;
             const track = replacement.getVideoTracks()[0];
             track.contentHint = 'detail';
-            if (quality && !this.compatibilityTracks?.has(track)) await track.applyConstraints(videoConstraints(quality));
             await sender.replaceTrack(track);
             swapped = true;
             await this.native.finishDisplay(true);
@@ -1404,10 +1346,6 @@
       try {
         phase.hevc?.close();
         await phase.hevcSwitch;
-        if (resolution > 1080 && this.acceleratedTracks?.has(sender.track)) {
-          // Keep the existing native high-resolution route when leaving the faster I420 capture range.
-          if (!await this.switchDisplay(phase, this.displayIndex, true, false, message)) return;
-        } else if (!this.compatibilityTracks?.has(sender.track)) await sender.track.applyConstraints(videoConstraints(message));
         await setVideoEncoderLimits(sender, message);
         this.videoQuality = { bitrate, resolution, framerate };
         ok = true;
