@@ -172,6 +172,7 @@
     $('key-bar').hidden = true;
     $('keys-button').setAttribute('aria-expanded', 'false');
     setSecondary(false);
+    android?.resetZoom();
     clearPicture();
   }
 
@@ -415,17 +416,24 @@
     }
   }
 
-  function position(event, insideOnly = false) {
+  function pictureBounds() {
     const source = !video.hidden ? [video.videoWidth, video.videoHeight] : (!canvas.hidden ? [canvas.width, canvas.height] : null);
     if (!source?.[0] || !source[1]) return null;
-    const rect = stage.getBoundingClientRect();
+    const viewport = stage.getBoundingClientRect();
+    if (!viewport.width || !viewport.height) return null;
     const fit = stage.classList.contains('android-fill') ? Math.max : Math.min;
-    const scale = stage.classList.contains('actual-size') ? 1 : fit(rect.width / source[0], rect.height / source[1]);
-    if (!(scale > 0)) return null;
+    const scale = stage.classList.contains('actual-size') ? 1 : fit(viewport.width / source[0], viewport.height / source[1]);
     const width = source[0] * scale;
     const height = source[1] * scale;
-    const x = (event.clientX - rect.left - (rect.width - width) / 2) / width;
-    const y = (event.clientY - rect.top - (rect.height - height) / 2) / height;
+    return { viewport, width, height, left: viewport.left + (viewport.width - width) / 2,
+      top: viewport.top + (viewport.height - height) / 2 };
+  }
+
+  function position(event, insideOnly = false) {
+    const picture = android ? android.imageBounds() : pictureBounds();
+    if (!picture) return null;
+    const x = (event.clientX - picture.left) / picture.width;
+    const y = (event.clientY - picture.top) / picture.height;
     if (insideOnly && (x < 0 || x > 1 || y < 0 || y > 1)) return null;
     return { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) };
   }
@@ -829,7 +837,7 @@
         document.body.classList.remove('viewing');
       }
     },
-    inputPoint: position,
+    inputPoint: position, pictureBounds,
     viewerState: () => ({ control: !!active?.control, keyboard: !!active?.keyboard, touch: !!active?.touch, viewOnly, landscape: landscapeViewer.matches }),
   });
 })();

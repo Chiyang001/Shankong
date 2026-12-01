@@ -125,8 +125,9 @@
       if (overlay.height !== height) overlay.height = height;
       ink.clearRect(0, 0, width, height);
       ink.lineCap = ink.lineJoin = 'round';
-      const offsetX = (width - image.width * ratio) / 2;
-      const offsetY = (height - image.height * ratio) / 2;
+      if (!image) return;
+      const offsetX = (image.left - image.viewport.left) * ratio;
+      const offsetY = (image.top - image.viewport.top) * ratio;
       for (const path of paths) {
         const [start] = path;
         ink.beginPath();
@@ -201,8 +202,8 @@
         sync();
         refreshDrawing();
       });
-      const visibility = new MutationObserver(sync);
-      for (const element of [video, frame]) visibility.observe(element, { attributes: true, attributeFilter: ['hidden'] });
+      const geometry = new MutationObserver(() => { sync(); refreshDrawing(); });
+      for (const element of [video, frame]) geometry.observe(element, { attributes: true, attributeFilter: ['hidden', 'width', 'height'] });
       new ResizeObserver(refreshDrawing).observe(stage);
       sync();
     }

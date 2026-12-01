@@ -1,4 +1,4 @@
-globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ accounts, toast, setViewOnly, viewerState, sendInput, releaseInputs, inputPoint, getSession, setViewerVisible }) {
+globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ accounts, toast, setViewOnly, viewerState, sendInput, releaseInputs, inputPoint, pictureBounds, getSession, setViewerVisible }) {
   const $ = id => document.getElementById(id);
   const home = $('home');
   const remote = $('remote');
@@ -531,7 +531,7 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     delete prefs['android-fill-screen'];
     storeInput();
     releaseInputs();
-    clearAndroidTouches();
+    zoom.reset();
     syncScale();
     if (pointerMode) movePointer();
     globalThis.FlashAndroidTools?.refreshDrawing();
@@ -636,27 +636,31 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
   const mappingButton = $('android-key-mapping');
   const mappingEditor = $('android-edit-key-mapping');
 
-  function imageBounds() {
-    const rect = stage.getBoundingClientRect();
-    const [width, height] = !video.hidden ? [video.videoWidth, video.videoHeight]
-      : !canvas.hidden ? [canvas.width, canvas.height] : [];
-    if (!width || !height || !rect.width || !rect.height) return { width: rect.width, height: rect.height };
-    const fit = stage.classList.contains('android-fill') ? Math.max : Math.min;
-    const scale = stage.classList.contains('actual-size') ? 1 : fit(rect.width / width, rect.height / height);
-    return { width: width * scale, height: height * scale, viewportWidth: rect.width, viewportHeight: rect.height };
+  const zoom = FlashAndroidViewerZoom.setup({ stage, video, frame: canvas, pictureBounds, releaseInputs,
+    canScroll: () => canPoint && !pointerMode,
+    scroll(center, dx, dy) {
+      const point = inputPoint({ clientX: center.x, clientY: center.y });
+      const delta = value => Math.max(-1800, Math.min(1800, value));
+      if (point) sendInput('scroll', { ...point, deltaX: delta(dx), deltaY: delta(dy) });
+    },
+  });
+
+  function clampPointer(image = zoom.imageBounds()) {
+    if (!image) return;
+    const { viewport, width, height, left, top } = image;
+    // A zoomed or cropped picture can be offset within the viewport.
+    cursor.x = Math.max(clamp((viewport.left - left) / width), Math.min(clamp((viewport.right - left) / width), cursor.x));
+    cursor.y = Math.max(clamp((viewport.top - top) / height), Math.min(clamp((viewport.bottom - top) / height), cursor.y));
   }
 
-  function movePointer(image = imageBounds()) {
-    if (!canPoint || !image.viewportWidth) return;
-    // Restrict relative movement to the visible part of a cropped screen.
-    const insetX = Math.max(0, (image.width - image.viewportWidth) / (2 * image.width));
-    const insetY = Math.max(0, (image.height - image.viewportHeight) / (2 * image.height));
-    cursor.x = Math.max(insetX, Math.min(1 - insetX, cursor.x));
-    cursor.y = Math.max(insetY, Math.min(1 - insetY, cursor.y));
+  function movePointer(image = zoom.imageBounds()) {
+    if (!canPoint || !image) return;
+    clampPointer(image);
     sendInput('move', { ...cursor });
   }
 
   function clickPointer(button) {
+    clampPointer();
     sendInput('down', { ...cursor, button });
     sendInput('up', { ...cursor, button });
   }
@@ -698,6 +702,7 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
       clearTimeout(touchPointer?.pressTimer);
       if (touchPointer?.dragging) return;
     }
+    clampPointer();
     sendInput('down', { ...cursor, button: g.number });
   }
 
@@ -764,6 +769,7 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
 
   function scrollWheel(steps) {
     const deltaY = Math.max(-8, Math.min(8, steps)) * 40;
+    clampPointer();
     sendInput('scroll', { ...cursor, deltaX: 0, deltaY });
   }
   wheel.addEventListener('pointerdown', event => {
@@ -947,6 +953,9 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
       event.stopImmediatePropagation();
       return;
     }
+    const forwardTouches = canPoint && tabletMode && !pointerMode && viewerState().touch;
+    if (!forwardTouches && !remote.hidden && !remote.classList.contains('android-picture-in-picture') &&
+        zoom.pointerDown(event)) return;
     alignTouchMouse(event);
     if (tabletPointer(event, 'touchDown')) return;
     if (!pointerMode || event.pointerType !== 'touch') return;
@@ -961,10 +970,12 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     if (!mouseHeld) touch.pressTimer = setTimeout(() => {
       if (touchPointer !== touch || !canPoint || mouseHeld) return;
       touch.dragging = true;
+      clampPointer();
       sendInput('down', { ...cursor, button: 0 });
     }, mousePressDelay);
   }, { capture: true });
   stage.addEventListener('pointermove', event => {
+    if (zoom.pointerMove(event)) return;
     alignTouchMouse(event);
     if (tabletPointer(event, 'touchMove')) return;
     if (!pointerMode || event.pointerType !== 'touch') return;
@@ -976,13 +987,14 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     touchPointer.y = event.clientY;
     touchPointer.distance += Math.hypot(dx, dy);
     if (touchPointer.distance > 6) clearTimeout(touchPointer.pressTimer);
-    const image = imageBounds();
-    if (!image.width || !image.height) return;
+    const image = zoom.imageBounds();
+    if (!image) return;
     cursor.x = clamp(cursor.x + dx / image.width);
     cursor.y = clamp(cursor.y + dy / image.height);
     movePointer(image);
   }, { capture: true });
   function endPointer(event) {
+    if (zoom.pointerEnd(event)) return;
     if (tabletPointer(event, event.type === 'pointerup' ? 'touchUp' : 'touchCancel')) return;
     if (touchPointer?.id !== event.pointerId) return;
     clearTimeout(touchPointer.pressTimer);
@@ -1311,10 +1323,12 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
   }
   globalThis.FlashAndroidTools?.setup({ accounts, toast, selectedDevice, rememberConnection, getSession, setViewOnly,
     defaultViewOnly: () => prefs.viewOnly === true, syncInputSettings, setViewerVisible, drawer, showDrawer, viewerState,
-    releaseInputs, inputPoint, imageBounds });
+    releaseInputs, inputPoint, imageBounds: zoom.imageBounds });
   renderGroups();
   return {
-    resetInput() { clearAndroidTouches(); mapping.release(); clearModifiers(); },
+    imageBounds: zoom.imageBounds,
+    resetZoom: zoom.reset,
+    resetInput() { zoom.cancel(); clearAndroidTouches(); mapping.release(); clearModifiers(); },
     back() {
       const annotation = $('android-finish-annotation');
       if (annotation && !annotation.hidden) {
