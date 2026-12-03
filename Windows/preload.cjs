@@ -1,13 +1,35 @@
 'use strict';
 
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, sharedTexture } = require('electron');
+
+const gpuCapture = typeof sharedTexture?.setSharedTextureReceiver === 'function';
+if (gpuCapture) sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture: texture }, token) => {
+  let frame;
+  try {
+    frame = texture.getVideoFrame();
+    window.postMessage({ type: 'flash-gpu-frame', token, frame }, window.origin, [frame]);
+  } catch (error) {
+    frame?.close();
+    throw error;
+  } finally {
+    texture.release();
+  }
+});
 
 contextBridge.exposeInMainWorld('flashNative', {
   platform: 'windows',
   startHevc: (...args) => ipcRenderer.invoke('hevc:start', ...args),
   encodeHevc: (id, pixels) => ipcRenderer.invoke('hevc:frame', id, pixels),
+  onHevcEncoded(callback) {
+    const listener = (_event, id, unit) => callback(id, unit);
+    ipcRenderer.on('hevc:encoded', listener);
+    return () => ipcRenderer.removeListener('hevc:encoded', listener);
+  },
   stopHevc: id => ipcRenderer.send('hevc:stop', id),
   lanPaths: peers => ipcRenderer.invoke('network:lan-paths', peers),
+  lockedRemoteDesktop: () => ipcRenderer.invoke('rdp:locked-offer'),
+  localRemoteDesktopTarget: offer => ipcRenderer.invoke('rdp:local-target', offer),
+  openRemoteDesktop: target => ipcRenderer.invoke('rdp:open', target),
   stunFallbackUrls: (url, servers) => ipcRenderer.invoke('network:stun-fallback', url, servers),
   viewerKeys: enabled => ipcRenderer.send('viewer:keys', enabled === true),
   setViewerSession: enabled => ipcRenderer.send('viewer:session', enabled === true),
@@ -27,6 +49,10 @@ contextBridge.exposeInMainWorld('flashNative', {
   getDeviceDetails: () => ipcRenderer.invoke('device:details'),
   launchRemoteApp: (id) => ipcRenderer.invoke('capture:launch-app', id),
   setPreference: (key, value) => ipcRenderer.invoke('preferences:set', key, value),
+  selectPrivacyBackground: reset => {
+    if (!navigator.userActivation?.isActive) throw new Error('请在本机操作。');
+    return ipcRenderer.invoke('preferences:privacy-background', reset === true);
+  },
   selectDownloadDirectory: (open) => ipcRenderer.invoke('preferences:directory', open === true),
   wakeDevice: (mac) => ipcRenderer.invoke('device:wake', mac),
   setMiniWindow: (enabled, opacity) => ipcRenderer.invoke('window:mini', enabled, opacity),
@@ -64,17 +90,25 @@ contextBridge.exposeInMainWorld('flashNative', {
   },
   setShareState: (active, _control, localCursor) => ipcRenderer.invoke('capture:state', active === true, localCursor === true),
   privacyState: () => ipcRenderer.invoke('capture:privacy-state'),
+  supportsScreenAnnotation: () => ipcRenderer.invoke('capture:annotation-supported'),
+  paintScreenAnnotation: (action, points) => ipcRenderer.send('capture:annotation', { action, points }),
   shareConnected: (name, viewOnly) => ipcRenderer.invoke('capture:connected', name, viewOnly === true),
+  reportViewerMode: viewOnly => ipcRenderer.send('capture:viewer-mode', viewOnly === true),
   devicePower: (action) => ipcRenderer.invoke('capture:power', action),
   getDisplayCount: () => ipcRenderer.invoke('capture:displays'),
+  captureSourceSize: source => ipcRenderer.invoke('capture:source-size', source),
   compatibilityPacing: true,
-  compatibilityFrame: (source, resolution, cursor, raw, framerate) =>
-    ipcRenderer.invoke('capture:compat-frame', source, resolution, cursor === true, raw === true, framerate),
+  gpuFrame: gpuCapture ? (source, owner, resolution, rate, allowUnchanged, token, timestamp) =>
+    ipcRenderer.invoke('capture:gpu-frame', source, owner, resolution, rate, allowUnchanged === true, token, timestamp) : undefined,
+  stopGpuCapture: (source, owner) => ipcRenderer.invoke('capture:gpu-stop', source, owner),
+  compatibilityFrame: (source, resolution, cursor, raw, framerate, allowUnchanged) =>
+    ipcRenderer.invoke('capture:compat-frame', source, resolution, cursor === true, raw === true, framerate, allowUnchanged === true),
   prepareDisplay: (index, sameDisplay) => ipcRenderer.invoke('capture:display-prepare', index, sameDisplay === true),
   finishDisplay: (apply) => ipcRenderer.invoke('capture:display-finish', apply === true),
   stopCapture: () => ipcRenderer.invoke('capture:stop'),
   startSystemAudio: () => ipcRenderer.invoke('capture:audio-start'),
   stopSystemAudio: () => ipcRenderer.send('capture:audio-stop'),
+  hostAudioMute: muted => ipcRenderer.invoke('capture:audio-output-mute', muted),
   onSystemAudio(callback) {
     const listener = (_event, bytes) => callback(bytes);
     ipcRenderer.on('capture:audio-data', listener);
@@ -86,15 +120,31 @@ contextBridge.exposeInMainWorld('flashNative', {
   receiveClipboard: (text, paste) => ipcRenderer.invoke('clipboard:receive-text', text, paste === true),
   copyText: (text) => ipcRenderer.invoke('clipboard:write', text),
   clipboardInvitation: () => ipcRenderer.invoke('clipboard:invitation'),
+  getNetworkProxy: () => ipcRenderer.invoke('preferences:proxy-get'),
+  setNetworkProxy: value => ipcRenderer.invoke('preferences:proxy-set', value),
+  showCrashLogs: () => ipcRenderer.invoke('app:crash-logs'),
   clipboardState: role => ipcRenderer.invoke('clipboard:state', role),
-  clipboardSelection: (role, allowFiles, rich) => ipcRenderer.invoke('clipboard:selection', role, allowFiles === true, rich === true),
+  clipboardSelection: (role, allowFiles, rich, defer) => ipcRenderer.invoke('clipboard:selection', role, allowFiles === true, rich === true, defer === true),
+  clipboardSourceActivate: (role, token) => ipcRenderer.invoke('clipboard:source-activate', role, token),
+  onClipboardVirtualPaste: callback => {
+    const listener = (_event, token) => callback(token);
+    ipcRenderer.on('clipboard:virtual-paste', listener);
+    return () => ipcRenderer.removeListener('clipboard:virtual-paste', listener);
+  },
+  onClipboardCancelled: callback => {
+    const listener = (_event, role, id) => callback(role, id);
+    ipcRenderer.on('clipboard:cancelled', listener);
+    return () => ipcRenderer.removeListener('clipboard:cancelled', listener);
+  },
+  clipboardVirtualReject: token => ipcRenderer.send('clipboard:virtual-reject', token),
   clipboardSourceRead: (role, token, offset, length) => ipcRenderer.invoke('clipboard:source-read', role, token, offset, length),
   clipboardSourceClose: (role, token) => ipcRenderer.invoke('clipboard:source-close', role, token),
-  clipboardBatchOpen: (role, id, size, metadata, stamp) => ipcRenderer.invoke('clipboard:batch-open', role, id, size, metadata, stamp),
+  clipboardBatchOpen: (role, id, size, metadata, stamp, name) => ipcRenderer.invoke('clipboard:batch-open', role, id, size, metadata, stamp, name),
   clipboardBatchWrite: (role, id, bytes) => ipcRenderer.invoke('clipboard:batch-write', role, id, bytes),
   clipboardBatchFinish: (role, id) => ipcRenderer.invoke('clipboard:batch-finish', role, id),
   clipboardBatchAbort: (role, id) => ipcRenderer.invoke('clipboard:batch-abort', role, id),
   clipboardPutText: (role, text, stamp) => ipcRenderer.invoke('clipboard:put-text', role, text, stamp),
+  clipboardSyncText: text => ipcRenderer.invoke('clipboard:put-text', 'host', text, undefined, false),
   clipboardPasteNative: () => ipcRenderer.invoke('clipboard:paste-native'),
   onCaptureStopped(callback) {
     const listener = (_event, reason) => callback(reason);

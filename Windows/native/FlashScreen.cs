@@ -31,6 +31,8 @@ internal static class FlashScreen
     [DllImport("gdi32")] private static extern int SetStretchBltMode(IntPtr dc, int mode);
     [DllImport("gdi32")] private static extern bool GdiFlush();
     [DllImport("gdi32")] private static extern bool StretchBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int sw, int sh, uint operation);
+    [DllImport("msvcrt", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int memcmp(IntPtr a, IntPtr b, UIntPtr size);
     [DllImport("kernel32", CharSet = CharSet.Unicode)] private static extern IntPtr CreateWaitableTimerEx(IntPtr attributes, string name, uint flags, uint access);
     [DllImport("kernel32")] private static extern bool SetWaitableTimer(IntPtr timer, ref long due, int period, IntPtr callback, IntPtr argument, bool resume);
     [DllImport("kernel32")] private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
@@ -42,18 +44,19 @@ internal static class FlashScreen
         private long due;
         private int rate;
 
-        public void Wait(int framesPerSecond)
+        public uint Wait(int framesPerSecond, int earlyMilliseconds = 0)
         {
-            if (framesPerSecond == 1) { rate = 0; return; }
+            if (framesPerSecond == 1) { rate = 0; return 0; }
             long now = Stopwatch.GetTimestamp();
             long interval = Stopwatch.Frequency / framesPerSecond;
             if (rate != framesPerSecond || now - due >= interval)
             {
                 rate = framesPerSecond;
                 due = now + interval;
-                return;
+                return 0;
             }
-            long remaining = due - now;
+            long lead = earlyMilliseconds * Stopwatch.Frequency / 1000;
+            long remaining = due - now - lead;
             if (remaining > 0)
             {
                 long relative = -Math.Max(1, remaining * 10000000L / Stopwatch.Frequency);
@@ -62,12 +65,77 @@ internal static class FlashScreen
                     Thread.Sleep((int)Math.Ceiling(remaining * 1000.0 / Stopwatch.Frequency));
                 else WaitForSingleObject(timer, 250);
             }
+            long timeToDeadline = due - Stopwatch.GetTimestamp();
             due += interval;
+            return (uint)Math.Min(earlyMilliseconds, Math.Max(0, timeToDeadline * 1000 / Stopwatch.Frequency));
         }
 
         public void Dispose()
         {
             if (timer != IntPtr.Zero) CloseHandle(timer);
+        }
+    }
+
+    private sealed class DesktopDuplication : IDisposable
+    {
+        private readonly int[] bounds;
+        private FlashDxgi capture;
+        private long retryAt;
+        private int retryDelay = 250;
+        public int[] Columns { get; private set; }
+        public int[] Rows { get; private set; }
+
+        public DesktopDuplication(int[] bounds) { this.bounds = bounds; }
+
+        public bool TryRead(bool cursor, Func<bool> cursorOnDisplay, Action<IntPtr, int, bool, FlashDxgi.Region> convert,
+            uint waitForUpdate, out bool changed)
+        {
+            changed = false;
+            if (capture == null)
+            {
+                if (Stopwatch.GetTimestamp() < retryAt) return false;
+                capture = FlashDxgi.TryCreate(bounds);
+                if (capture == null)
+                {
+                    ScheduleRetry();
+                    return false;
+                }
+                Columns = capture.Width == bounds[4] ? null : Enumerable.Range(0, bounds[4])
+                    .Select(i => i * capture.Width / bounds[4] * 4).ToArray();
+                Rows = capture.Height == bounds[5] ? null : Enumerable.Range(0, bounds[5])
+                    .Select(i => i * capture.Height / bounds[5]).ToArray();
+            }
+            var result = capture.Capture(cursor, cursorOnDisplay, convert, waitForUpdate, out changed);
+            if (result == FlashDxgi.CaptureResult.Ready)
+            {
+                retryDelay = 250;
+                return true;
+            }
+            if (result == FlashDxgi.CaptureResult.Lost)
+            {
+                Dispose();
+                ScheduleRetry();
+            }
+            return false;
+        }
+
+        public FlashDxgi.Region OutputRegion(FlashDxgi.Region source)
+        {
+            if (Columns == null && Rows == null) return source;
+            return MapUpdateRegion(source, capture.Width, capture.Height, bounds[4], bounds[5]);
+        }
+
+        private void ScheduleRetry()
+        {
+            retryAt = Stopwatch.GetTimestamp() + Stopwatch.Frequency * retryDelay / 1000;
+            retryDelay = Math.Min(4000, retryDelay * 2);
+        }
+
+        public void Dispose()
+        {
+            if (capture == null) return;
+            capture.Dispose();
+            capture = null;
         }
     }
 
@@ -110,23 +178,40 @@ internal static class FlashScreen
         }
     }
 
+    internal static FlashDxgi.Region MapUpdateRegion(FlashDxgi.Region source,
+        int sourceWidth, int sourceHeight, int outputWidth, int outputHeight)
+    {
+        // Match the nearest-neighbor sample coordinates used by Columns and Rows.
+        int left = ScaleEdge(source.Left, sourceWidth, outputWidth);
+        int top = ScaleEdge(source.Top, sourceHeight, outputHeight);
+        int right = ScaleEdge(source.Right, sourceWidth, outputWidth);
+        int bottom = ScaleEdge(source.Bottom, sourceHeight, outputHeight);
+        return new FlashDxgi.Region(left & ~1, top & ~1, (right + 1) & ~1, (bottom + 1) & ~1);
+    }
+
+    private static int ScaleEdge(int coordinate, int sourceSize, int outputSize)
+    {
+        return (int)(((long)coordinate * outputSize + sourceSize - 1) / sourceSize);
+    }
+
     private static unsafe void ConvertToI420(IntPtr bits, int stride, int width, int height, byte[] pixels,
-        int[] columns = null, int[] rows = null)
+        int[] columns = null, int[] rows = null, FlashDxgi.Region? update = null)
     {
         int lumaLength = width * height;
+        var region = update ?? new FlashDxgi.Region(0, 0, width, height);
         fixed (byte* output = pixels)
         {
             // DIB pixels are BGRX. I420 stores one luma sample per pixel and one chroma pair per 2-by-2 block.
             var source = (byte*)bits.ToPointer();
-            byte* u = output + lumaLength;
-            byte* v = u + lumaLength / 4;
-            for (int y = 0; y < height; y += 2)
+            for (int y = region.Top; y < region.Bottom; y += 2)
             {
                 byte* top = source + (rows == null ? y : rows[y]) * stride;
                 byte* bottom = source + (rows == null ? y + 1 : rows[y + 1]) * stride;
-                byte* lumaTop = output + y * width;
+                byte* lumaTop = output + y * width + region.Left;
                 byte* lumaBottom = lumaTop + width;
-                for (int x = 0; x < width; x += 2)
+                byte* u = output + lumaLength + (y / 2 * width + region.Left) / 2;
+                byte* v = u + lumaLength / 4;
+                for (int x = region.Left; x < region.Right; x += 2)
                 {
                     int left = columns == null ? x * 4 : columns[x];
                     int right = columns == null ? left + 4 : columns[x + 1];
@@ -151,6 +236,33 @@ internal static class FlashScreen
     private static byte Luma(int r, int g, int b)
     {
         return (byte)(16 + ((47 * r + 157 * g + 16 * b + 128) >> 8));
+    }
+
+    private static unsafe void ScaleBgrx(IntPtr source, int stride, IntPtr destination, int width, int height,
+        int[] columns, int[] rows)
+    {
+        int rowBytes = width * 4;
+        for (int y = 0; y < height; y++)
+        {
+            byte* input = (byte*)source + (rows == null ? y : rows[y]) * stride;
+            byte* output = (byte*)destination + y * rowBytes;
+            if (columns == null) Buffer.MemoryCopy(input, output, rowBytes, rowBytes);
+            else for (int x = 0; x < width; x++) ((int*)output)[x] = *(int*)(input + columns[x]);
+        }
+    }
+
+    private static unsafe bool RememberFrame(IntPtr current, ref byte[] previous, int size)
+    {
+        if (previous != null)
+        {
+            fixed (byte* pixels = previous)
+            {
+                if (memcmp(current, (IntPtr)pixels, (UIntPtr)(uint)size) == 0) return false;
+            }
+        }
+        else previous = new byte[size];
+        Marshal.Copy(current, previous, 0, size);
+        return true;
     }
 
     public static int Main(string[] args)
@@ -182,39 +294,64 @@ internal static class FlashScreen
             using (var output = new BinaryWriter(Console.OpenStandardOutput()))
             using (var input = Console.OpenStandardInput())
             using (var clock = new CaptureClock())
-            using (var accelerated = pixels != null && !includeCursor ? FlashDxgi.TryCreate(bounds) : null)
+            using (var accelerated = pixels != null ? new DesktopDuplication(bounds) : null)
             {
                 parameters.Param[0] = new EncoderParameter(Encoder.Quality, 72L);
-                bool tryDxgi = accelerated != null;
-                int[] x = tryDxgi && accelerated.Width != width ? Enumerable.Range(0, width).Select(i => i * accelerated.Width / width * 4).ToArray() : null;
-                int[] y = tryDxgi && accelerated.Height != height ? Enumerable.Range(0, height).Select(i => i * accelerated.Height / height).ToArray() : null;
-                Action<IntPtr, int> convert = (data, pitch) => ConvertToI420(data, pitch, width, height, pixels, x, y);
+                Action<IntPtr, int, bool, FlashDxgi.Region> convert = (data, pitch, drawCursor, region) => {
+                    if (drawCursor)
+                    {
+                        ScaleBgrx(data, pitch, bits, width, height, accelerated.Columns, accelerated.Rows);
+                        DrawCursor(dc, bounds);
+                        GdiFlush();
+                        ConvertToI420(bits, width * 4, width, height, pixels);
+                    }
+                    else ConvertToI420(data, pitch, width, height, pixels, accelerated.Columns, accelerated.Rows,
+                        accelerated.OutputRegion(region));
+                };
                 Func<bool> cursorOnDisplay = () => CursorOnDisplay(bounds);
+                byte[] previousGdiFrame = null;
+                bool lastFrameAccelerated = false;
+                long lastFrameSent = 0;
                 int request;
                 while ((request = input.ReadByte()) >= 1 && request <= 144)
                 {
-                    clock.Wait(request);
-                    if (tryDxgi)
+                    int allowUnchanged = input.ReadByte();
+                    if (allowUnchanged < 0 || allowUnchanged > 1) return 1;
+                    // Give a new DXGI presentation a short opportunity to wake the capture before the scheduled read.
+                    uint waitForUpdate = clock.Wait(request, request >= 60 && lastFrameAccelerated ? 6 : 0);
+                    bool dxgiChanged;
+                    if (accelerated != null && accelerated.TryRead(includeCursor, cursorOnDisplay, convert, waitForUpdate, out dxgiChanged))
                     {
-                        if (accelerated.Capture((uint)(request == 1 ? 30 : Math.Max(6, 1000 / request)), cursorOnDisplay, convert))
+                        long now = Stopwatch.GetTimestamp();
+                        bool sendPixels = dxgiChanged || !lastFrameAccelerated || allowUnchanged == 0 ||
+                            now - lastFrameSent >= Stopwatch.Frequency * 3 / 10;
+                        lastFrameAccelerated = true;
+                        output.Write((sendPixels ? pixels.Length : 0) | unchecked((int)0x80000000));
+                        if (sendPixels)
                         {
-                            output.Write(pixels.Length | unchecked((int)0x80000000));
                             output.Write(pixels);
-                            output.Flush();
-                            continue;
+                            lastFrameSent = now;
                         }
-                        // A display change or adapter failure can invalidate duplication mid-session.
-                        tryDxgi = false;
-                        accelerated.Dispose();
+                        output.Flush();
+                        continue;
                     }
                     if (!StretchBlt(dc, 0, 0, width, height, screen, bounds[0], bounds[1], bounds[2], bounds[3], 0x00CC0020)) return 3;
                     if (includeCursor) DrawCursor(dc, bounds);
                     GdiFlush();
                     if (pixels != null)
                     {
-                        ConvertToI420(bits, width * 4, width, height, pixels);
-                        output.Write(pixels.Length);
-                        output.Write(pixels);
+                        long now = Stopwatch.GetTimestamp();
+                        bool imageChanged = RememberFrame(bits, ref previousGdiFrame, width * height * 4);
+                        bool changed = imageChanged || lastFrameAccelerated;
+                        lastFrameAccelerated = false;
+                        if (changed) ConvertToI420(bits, width * 4, width, height, pixels);
+                        if (changed || allowUnchanged == 0 || now - lastFrameSent >= Stopwatch.Frequency * 3 / 10)
+                        {
+                            output.Write(pixels.Length);
+                            output.Write(pixels);
+                            lastFrameSent = now;
+                        }
+                        else output.Write(unchecked((int)0x80000000));
                         output.Flush();
                         continue;
                     }

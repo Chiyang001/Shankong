@@ -27,8 +27,10 @@ function buildInstaller(directory) {
     .map(base => join(base, 'NSIS', 'makensis.exe'))
     .find(existsSync) || 'makensis.exe';
   const output = join(dirname(directory), `闪控-${version}-x64-安装程序.exe`);
+  const numericVersion = `${version.split(/[-+]/, 1)[0]}.0`;
   try {
     execFileSync(compiler, ['/INPUTCHARSET', 'UTF8', '/V2', `/DSOURCE=${directory}`, `/DOUTPUT=${output}`,
+      `/DAPP_VERSION=${version}`, `/DNUMERIC_VERSION=${numericVersion}`,
       'installer.nsi'], { cwd: __dirname, stdio: 'inherit' });
   } catch (error) {
     if (error.code === 'ENOENT') throw new Error('找不到 NSIS 3.11 或更新版本。请安装 NSIS，或用 MAKENSIS 指定 makensis.exe 的路径。');
@@ -48,7 +50,8 @@ async function main() {
   const { packager } = await import('@electron/packager');
   const resources = ['FlashInput.exe', 'FlashClipboard.exe', 'FlashTerminal.exe', 'FlashTerminalViewer.exe', 'FlashDirectSocket.exe',
     'FlashDisplay.exe', 'FlashScreen.exe', 'FlashAudio.exe', 'FlashIdentity.exe'].map(name => join(root, 'native', 'bin', name));
-  resources.push(join(root, '..', 'LICENSE'), require('./build-hevc.cjs').buildHevc(architecture));
+  const { buildHevc, buildGpuCapture } = require('./build-hevc.cjs');
+  resources.push(join(root, '..', 'LICENSE'), buildHevc(architecture), buildGpuCapture(architecture));
   if (installer) resources.push(join(root, 'native', 'bin', 'FlashLogin.exe'));
   let driverDirectory;
   try {
@@ -78,7 +81,7 @@ async function main() {
       extraResource: resources,
       win32metadata: {
         FileDescription: '闪控远程控制', ProductName: '闪控', OriginalFilename: 'FlashRemote.exe',
-        ...(installer ? { 'requested-execution-level': 'requireAdministrator' } : {}),
+        'requested-execution-level': 'asInvoker',
       },
     });
     for (const directory of output) {

@@ -56,7 +56,7 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
-public final class MainActivity extends Activity {
+public final class MainActivity extends Activity implements CaptureSession.Listener {
     private static final String ASSET_HOST = "appassets.androidplatform.net";
     private static final String ASSET_ORIGIN = "https://" + ASSET_HOST;
     private static final String ENTRY_URL = ASSET_ORIGIN + "/assets/index.html";
@@ -67,6 +67,9 @@ public final class MainActivity extends Activity {
     private static final int DARK_HOME_BACKGROUND = Color.rgb(19, 19, 19);
     private static final int VIEWER_BACKGROUND = Color.rgb(23, 23, 23);
     private static final String APPEARANCE_KEY = "appearance_mode";
+    private static final String PROXY_KEY = "network_proxy";
+    private static final int CAPTURE_PERMISSION = 9201;
+    private static final int PLAYBACK_AUDIO_PERMISSION = 9202;
 
     private FrameLayout content;
     private WebView page;
@@ -76,9 +79,17 @@ public final class MainActivity extends Activity {
     private boolean viewing;
     private boolean terminalOpen;
     private boolean viewerClipboard;
+    private boolean viewerClipboardSync;
+    private long viewerClipboardStartedAt;
+    private long viewerClipboardSentAt;
+    private final ClipboardManager.OnPrimaryClipChangedListener viewerClipListener = this::publishViewerClipboard;
     private DocumentTransfer files;
     private DirectNetwork directNetwork;
     private String appearanceMode;
+    private CaptureSession capture;
+    private long captureRequest = -1;
+    private boolean awaitingCaptureConsent;
+    private CaptureSession playbackPermissionSession;
 
     interface BridgeReply {
         void send(boolean value, String error);
@@ -109,6 +120,7 @@ public final class MainActivity extends Activity {
             directNetwork = new DirectNetwork(this);
             openPage();
         } catch (RuntimeException error) {
+            ShankongApplication.record(this, "WebView startup", error);
             showWebViewError("请安装或更新 Android System WebView，再重新打开闪控。");
         }
     }
@@ -174,6 +186,7 @@ public final class MainActivity extends Activity {
                         attachBridge();
                         postAppearance();
                     } catch (RuntimeException error) {
+                        ShankongApplication.record(MainActivity.this, "WebView bridge startup", error);
                         showWebViewError("此 WebView 无法初始化远程控制。请更新 Android System WebView。");
                     }
                 }
@@ -181,6 +194,7 @@ public final class MainActivity extends Activity {
 
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                ShankongApplication.record(MainActivity.this, "WebView renderer exited; crash=" + detail.didCrash(), null);
                 showWebViewError("显示进程已退出。请关闭闪控并重新打开。");
                 return true;
             }
@@ -188,9 +202,15 @@ public final class MainActivity extends Activity {
         content.addView(page, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         WebView initializedPage = page;
-        directNetwork.useDirectWebViewProxy(initializedPage::post, () -> {
+        String proxy = getPreferences(MODE_PRIVATE).getString(PROXY_KEY, "");
+        Runnable load = () -> {
             if (page == initializedPage) initializedPage.loadUrl(ENTRY_URL);
-        });
+        };
+        try { directNetwork.configureWebViewProxy(proxy, initializedPage::post, load); }
+        catch (RuntimeException error) {
+            ShankongApplication.record(this, "Applying WebView proxy on startup", error);
+            directNetwork.configureWebViewProxy("", initializedPage::post, load);
+        }
     }
 
     private WebResourceResponse serveAsset(Uri url, String method) {
@@ -263,8 +283,66 @@ public final class MainActivity extends Activity {
         long id = message.optLong("id", -1);
         String method = message.optString("method");
         if (encoded.length() > MAX_BRIDGE_MESSAGE && !"writeFileChunk".equals(method)
-                && !"putClipboardText".equals(method)) return;
+                && !"putClipboardText".equals(method) && !"pasteCaptureText".equals(method)) return;
         switch (method) {
+            case "getNetworkProxy":
+                respond(id, getPreferences(MODE_PRIVATE).getString(PROXY_KEY, ""), null);
+                break;
+            case "setNetworkProxy":
+                setNetworkProxy(id, message.optString("value"));
+                break;
+            case "accessibilityReady":
+                respond(id, RemoteTouchService.isConnected(), null);
+                break;
+            case "openAccessibility":
+                if (hasWindowFocus()) startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                respond(id, true, null);
+                break;
+            case "prepareCapture":
+                prepareCapture(id, message.optBoolean("control"), message.optBoolean("playbackAudio"));
+                break;
+            case "setShareState":
+                if (capture == null || !capture.ready || capture.stopped) {
+                    respond(id, false, "本次屏幕共享授权已结束。");
+                    break;
+                }
+                capture.active = message.optBoolean("active");
+                if (!capture.active) RemoteTouchService.resetInput();
+                RemoteTouchService.enableKeyboard(capture.active && capture.allowTouch);
+                respond(id, true, null);
+                break;
+            case "stopCapture":
+                stopCapture();
+                respond(id, true, null);
+                break;
+            case "captureFrameAccepted":
+                if (capture != null && capture.id.equals(message.optString("session"))) capture.frameInFlight.set(false);
+                break;
+            case "captureAudioAccepted":
+                if (capture != null && capture.id.equals(message.optString("session"))) capture.audioInFlight.set(false);
+                break;
+            case "stopCaptureAudio":
+                if (capture != null) CaptureService.stopPlayback(capture);
+                break;
+            case "captureFramePacing":
+                if (capture != null && capture.active) capture.frameConstrained = message.optBoolean("constrained");
+                break;
+            case "captureInput":
+                if (canControlCapture(capture)) {
+                    JSONObject input = message.optJSONObject("input");
+                    if (input != null) RemoteTouchService.dispatchInput(input);
+                }
+                break;
+            case "copyCaptureText":
+                copyCaptureText(id);
+                break;
+            case "pasteCaptureText":
+                pasteCaptureText(id, message);
+                break;
+            case "showCrashLogs":
+                if (hasWindowFocus()) ShankongApplication.showLogs(this);
+                respond(id, true, null);
+                break;
             case "setAppearance":
                 String mode = message.optString("mode");
                 if (!"system".equals(mode) && !"light".equals(mode) && !"dark".equals(mode)) {
@@ -334,7 +412,7 @@ public final class MainActivity extends Activity {
                 copyText(id, message.optString("text"));
                 break;
             case "setViewerClipboard":
-                viewerClipboard = message.optBoolean("enabled");
+                setViewerClipboard(message.optBoolean("enabled"), message.optBoolean("sync"));
                 respond(id, true, null);
                 break;
             case "clipboardState":
@@ -350,12 +428,197 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == CAPTURE_PERMISSION) {
+            awaitingCaptureConsent = false;
+            if (capture == null || capture.stopped) return;
+            if (result != RESULT_OK || data == null) {
+                onCaptureEnded(capture, "你已取消系统屏幕共享授权。");
+                return;
+            }
+            try {
+                CaptureService.start(this, capture, data);
+            } catch (RuntimeException error) {
+                onCaptureEnded(capture, "无法启动屏幕共享服务。");
+            }
+            return;
+        }
         if (files != null) files.result(request, result, data);
+    }
+
+    private boolean canControlCapture(CaptureSession session) {
+        return session != null && session == capture && session.active && session.allowTouch && session.fullDisplay
+                && !session.stopped && !getSystemService(android.app.KeyguardManager.class).isDeviceLocked();
+    }
+
+    private void copyCaptureText(long id) {
+        CaptureSession session = capture;
+        if (!canControlCapture(session) || session.copyingText) {
+            respond(id, null, "当前无法复制手机文字，请重试。");
+            return;
+        }
+        session.copyingText = true;
+        RemoteTouchService.copySelection(() -> canControlCapture(session), (text, error) -> {
+            session.copyingText = false;
+            respond(id, text, error);
+        });
+    }
+
+    private void pasteCaptureText(long id, JSONObject message) {
+        if (!canControlCapture(capture)) {
+            respond(id, false, "当前无法在手机上粘贴，请重新连接。");
+            return;
+        }
+        String text = message.has("text") ? message.optString("text") : null;
+        if (text != null && !validClipboardText(text)) {
+            respond(id, false, "手机仅支持粘贴不超过 8192 个字符的文本。");
+            return;
+        }
+        try {
+            if (!RemoteTouchService.pasteText(text)) {
+                respond(id, false, "请先在手机上选中要粘贴的输入框。");
+                return;
+            }
+            if (text != null) {
+                try {
+                    ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                    clipboard.setPrimaryClip(ClipData.newPlainText("闪控远程剪贴板", text));
+                } catch (SecurityException ignored) { /* Text has already been inserted into the active editor. */ }
+            }
+            respond(id, true, null);
+        } catch (RuntimeException error) {
+            respond(id, false, "手机暂时无法粘贴到当前输入框。");
+        }
+    }
+
+    private void prepareCapture(long id, boolean control, boolean playbackAudio) {
+        if (capture != null || awaitingCaptureConsent || playbackPermissionSession != null || !hasWindowFocus()) {
+            respond(id, null, "请在手机前台确认本次共享请求。");
+            return;
+        }
+        if (control && !RemoteTouchService.isConnected()) {
+            respond(id, null, "请先在系统无障碍设置中开启闪控远程触控。");
+            return;
+        }
+        capture = new CaptureSession(this);
+        capture.allowTouch = control;
+        captureRequest = id;
+        if (playbackAudio && Build.VERSION.SDK_INT >= 29) {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                playbackPermissionSession = capture;
+                requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, PLAYBACK_AUDIO_PERMISSION);
+                return;
+            }
+            capture.sharePlaybackAudio = true;
+        }
+        requestProjection();
+    }
+
+    private void requestProjection() {
+        try {
+            android.media.projection.MediaProjectionManager manager =
+                    getSystemService(android.media.projection.MediaProjectionManager.class);
+            Intent consent = Build.VERSION.SDK_INT >= 34
+                    ? manager.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+                    : manager.createScreenCaptureIntent();
+            awaitingCaptureConsent = true;
+            startActivityForResult(consent, CAPTURE_PERMISSION);
+        } catch (RuntimeException error) {
+            awaitingCaptureConsent = false;
+            onCaptureEnded(capture, "无法打开系统屏幕共享授权。");
+        }
+    }
+
+    private void setNetworkProxy(long id, String proxy) {
+        try {
+            if (!proxy.isEmpty() && !"direct".equals(proxy)) {
+                java.net.URI address = java.net.URI.create(proxy);
+                if (address.getHost() == null || address.getPort() < 1 || address.getPort() > 65535 ||
+                        address.getUserInfo() != null || address.getQuery() != null || address.getFragment() != null ||
+                        !"".equals(address.getPath()) ||
+                        !("http".equals(address.getScheme()) || "socks5".equals(address.getScheme()))) {
+                    throw new IllegalArgumentException("Invalid proxy endpoint");
+                }
+            }
+            if (!hasWindowFocus() || capture != null || viewing) throw new IllegalStateException("Session active");
+            directNetwork.configureWebViewProxy(proxy, page::post, () -> {
+                getPreferences(MODE_PRIVATE).edit().putString(PROXY_KEY, proxy).apply();
+                respond(id, true, null);
+            });
+        } catch (RuntimeException error) {
+            respond(id, false, "无法设置代理，请检查地址或更新系统 WebView。");
+        }
+    }
+
+    @Override
+    public void onCaptureReady(CaptureSession session) {
+        if (capture != session || session.stopped) return;
+        JSONObject source = new JSONObject();
+        put(source, "id", session.id);
+        put(source, "keyboard", Build.VERSION.SDK_INT >= 33 && session.allowTouch);
+        put(source, "playbackAudio", session.playbackAudioReady);
+        respond(captureRequest, source, null);
+        captureRequest = -1;
+    }
+
+    @Override
+    public void onCaptureEnded(CaptureSession session, String error) {
+        if (capture != session) return;
+        boolean preparing = captureRequest != -1;
+        if (preparing) respond(captureRequest, null, error == null ? "共享已结束。" : error);
+        stopCapture();
+        if (!preparing) {
+            JSONObject message = event("capture-ended");
+            put(message, "message", error == null ? "手机已结束屏幕共享。" : error);
+            post(message);
+        }
+    }
+
+    @Override
+    public void onCaptureFrame(CaptureSession session, String jpeg, int width, int height) {
+        if (capture != session || !session.active || session.stopped || bridge == null) {
+            session.frameInFlight.set(false);
+            return;
+        }
+        JSONObject message = event("capture-frame");
+        put(message, "session", session.id);
+        put(message, "data", jpeg);
+        post(message);
+    }
+
+    @Override
+    public void onCaptureAudio(CaptureSession session, String pcm) {
+        if (capture != session || !session.active || session.stopped || !session.playbackAudioReady || bridge == null) {
+            session.audioInFlight.set(false);
+            return;
+        }
+        JSONObject message = event("capture-audio");
+        put(message, "session", session.id);
+        put(message, "data", pcm);
+        post(message);
+    }
+
+    private void stopCapture() {
+        CaptureSession previous = capture;
+        capture = null;
+        if (captureRequest != -1) respond(captureRequest, null, "屏幕共享已结束。");
+        captureRequest = -1;
+        if (previous != null) CaptureService.stop(previous);
+        RemoteTouchService.resetInput();
+        RemoteTouchService.enableKeyboard(false);
     }
 
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
+        if (request == PLAYBACK_AUDIO_PERMISSION) {
+            CaptureSession target = playbackPermissionSession;
+            playbackPermissionSession = null;
+            if (target != null && capture == target && !target.stopped) {
+                target.sharePlaybackAudio = results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+                requestProjection();
+            }
+            return;
+        }
         if (request == DocumentTransfer.DOWNLOAD_PERMISSION && files != null)
             files.storagePermission(results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
     }
@@ -548,6 +811,7 @@ public final class MainActivity extends Activity {
         if (viewing != wasViewing) {
             setRequestedOrientation(viewing ? getPreferences(MODE_PRIVATE).getInt("landscapeDirection", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
                     : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            if (viewing) publishViewerClipboard();
         }
     }
 
@@ -584,6 +848,50 @@ public final class MainActivity extends Activity {
     private static String clipboardStamp(ClipboardManager clipboard) {
         ClipDescription description = clipboard.getPrimaryClipDescription();
         return Long.toString(description == null ? 0 : description.getTimestamp());
+    }
+
+    private static boolean validClipboardText(String text) {
+        return !text.isEmpty() && text.length() <= MAX_CLIPBOARD_TEXT && text.indexOf('\0') < 0;
+    }
+
+    private void setViewerClipboard(boolean enabled, boolean sync) {
+        viewerClipboard = enabled;
+        boolean syncing = enabled && sync;
+        if (viewerClipboardSync == syncing) return;
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        viewerClipboardSync = syncing;
+        if (syncing) {
+            viewerClipboardStartedAt = System.currentTimeMillis();
+            viewerClipboardSentAt = -1;
+            clipboard.addPrimaryClipChangedListener(viewerClipListener);
+        } else clipboard.removePrimaryClipChangedListener(viewerClipListener);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) publishViewerClipboard();
+    }
+
+    private void publishViewerClipboard() {
+        if (!viewerClipboardSync || !viewing || !hasWindowFocus() || isInPictureInPictureMode()) return;
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        try {
+            ClipDescription info = clipboard.getPrimaryClipDescription();
+            if (info == null || info.getTimestamp() < viewerClipboardStartedAt || info.getTimestamp() == viewerClipboardSentAt ||
+                    "闪控远程剪贴板".contentEquals(info.getLabel() == null ? "" : info.getLabel()) ||
+                    info.getExtras() != null && info.getExtras().getBoolean("android.content.extra.IS_SENSITIVE")) return;
+            ClipData clip = clipboard.getPrimaryClip();
+            if (clip == null || clip.getItemCount() != 1 || clip.getDescription().getTimestamp() != info.getTimestamp()) return;
+            CharSequence item = clip.getItemAt(0).getText();
+            if (item == null || item.length() > MAX_CLIPBOARD_TEXT) return;
+            String text = item.toString();
+            if (!validClipboardText(text)) return;
+            viewerClipboardSentAt = clip.getDescription().getTimestamp();
+            JSONObject message = event("viewer-clipboard-text");
+            put(message, "text", text);
+            post(message);
+        } catch (SecurityException ignored) { /* Android only exposes the clipboard while this window has input focus. */ }
     }
 
     private void viewerClipboard(long id, String method, JSONObject message) {
@@ -665,6 +973,7 @@ public final class MainActivity extends Activity {
 
     private void showWebViewError(String message) {
         bridgeFailed = true;
+        stopCapture();
         if (files != null) files.close();
         closeBridge();
         if (page != null) {
@@ -678,12 +987,22 @@ public final class MainActivity extends Activity {
         error.setTextSize(16);
         error.setGravity(Gravity.CENTER);
         error.setPadding(24, 24, 24, 24);
-        content.addView(error, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+        android.widget.LinearLayout recovery = new android.widget.LinearLayout(this);
+        recovery.setOrientation(android.widget.LinearLayout.VERTICAL);
+        recovery.setGravity(Gravity.CENTER);
+        android.widget.Button logs = new android.widget.Button(this);
+        logs.setText("崩溃日志");
+        logs.setOnClickListener(view -> ShankongApplication.showLogs(this));
+        recovery.addView(error);
+        recovery.addView(logs);
+        content.addView(recovery, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
     @Override
     protected void onDestroy() {
+        setViewerClipboard(false, false);
+        stopCapture();
         if (files != null) files.close();
         closeBridge();
         if (page != null) {

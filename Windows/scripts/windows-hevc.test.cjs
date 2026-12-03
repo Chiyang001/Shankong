@@ -83,3 +83,60 @@ test('native sender waits for a full data channel queue to drain before sending 
   await closed;
   assert.deepEqual(sent, [1, 2, 3]);
 });
+
+test('live HEVC sends a completed unit even when no further capture arrives', { timeout: 1000 }, async () => {
+  const frame = {
+    format: 'NV12', visibleRect: { x: 0, y: 0, width: 4, height: 4 },
+    allocationSize: () => 24,
+    copyTo: async () => {},
+    close() {},
+  };
+  let first = true, nextCapture, notify, finish, sent, unsubscribed = false;
+  const captureWaiting = new Promise(resolve => { nextCapture = resolve; });
+  const reader = {
+    read: async () => {
+      if (first) { first = false; return { value: frame }; }
+      nextCapture();
+      return new Promise(resolve => { finish = resolve; });
+    },
+    cancel: async () => finish?.({ done: true }),
+  };
+  const native = {
+    startHevc: async (...args) => { assert.equal(args.at(-1), true); return 42; },
+    encodeHevc: async () => [],
+    onHevcEncoded: callback => { notify = callback; return () => { unsubscribed = true; }; },
+    stopHevc() {},
+  };
+  const delivered = new Promise(resolve => { sent = resolve; });
+  const channel = new class extends EventTarget {
+    readyState = 'open';
+    bufferedAmount = 0;
+    send(data) { sent([...data.subarray(5)]); }
+    close() { this.readyState = 'closed'; }
+  }();
+  const sender = loadHevc(reader).send(channel, native, { clone: () => ({ stop() {} }) },
+    { framerate: 30 }, 2e6, () => {}, () => {}, true);
+  try {
+    await captureWaiting;
+    notify(42, new Uint8Array([1, 2, 3]));
+    assert.deepEqual(await delivered, [1, 2, 3]);
+  } finally {
+    sender.close();
+  }
+  assert.ok(unsubscribed);
+});
+
+test('native sender falls back without encoding stale frames when its queue stays full', { timeout: 2000 }, async () => {
+  const reader = {
+    read: async () => assert.fail('Must wait for the send queue before reading a frame'),
+    cancel: async () => {},
+  };
+  const channel = Object.assign(new EventTarget(), {
+    readyState: 'open',
+    bufferedAmount: 256 * 1024,
+    close() { this.readyState = 'closed'; },
+  });
+  const track = { clone: () => ({ stop() {} }) };
+  await new Promise(resolve => loadHevc(reader).send(channel, {}, track, { framerate: 30 }, 2e6, () => {}, resolve));
+  assert.equal(channel.readyState, 'closed');
+});

@@ -29,6 +29,7 @@
   <script src="app.js" defer></script>
   <link rel="stylesheet" href="android-layout.css">
   <link rel="stylesheet" href="android-tools.css">
+  <link rel="stylesheet" href="connection-status.css">
   <link rel="stylesheet" href="assist-code.css">
   <script src="assist-code.js" defer></script>
 </head>
@@ -75,7 +76,7 @@
         <section class="panel join-panel">
           <div class="panel-title"><i class="icon icon-link" aria-hidden="true"></i><h2>通过邀请码连接</h2></div>
           <form id="join-form">
-            <label class="field-title" for="join-code">电脑上的邀请码</label>
+            <label class="field-title" for="join-code">对方的邀请码</label>
             <div class="assist-code">
               <input id="join-code" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="64" required>
               <div class="assist-code-cells" aria-hidden="true"></div>
@@ -84,6 +85,16 @@
             <p class="field-note">请对方在闪控中生成邀请码，并确认本次共享。</p>
             <button class="button primary" type="submit" id="join-button">发起连接</button>
           </form>
+        </section>
+        <section class="panel host-panel">
+          <div class="panel-title"><i class="icon icon-monitor" aria-hidden="true"></i><h2>共享这台手机</h2></div>
+          <p class="field-note" id="host-description">在电脑上输入邀请码。每次共享都需在手机上确认。</p>
+          <div class="android-invite-code" id="code-area" hidden>
+            <output id="invite-code" aria-label="邀请码"></output>
+            <button type="button" id="copy-button" class="android-text-button">复制邀请码</button>
+          </div>
+          <button type="button" id="create-button" class="button primary">生成邀请码</button>
+          <button type="button" id="accessibility-button" class="android-text-button">设置远程触控权限</button>
         </section>
       </section>
 
@@ -110,6 +121,15 @@
             <button class="android-setting-row" id="settings-button" type="button" aria-haspopup="dialog">
               <i class="icon icon-server" aria-hidden="true"></i><span id="server-label">连接服务器</span><i class="status-dot" id="server-dot" aria-hidden="true"></i><i class="icon icon-chevron" aria-hidden="true"></i>
             </button>
+            <button class="android-setting-row" id="network-proxy-button" type="button" aria-haspopup="dialog">
+              <i class="icon icon-link" aria-hidden="true"></i><span>网络代理</span><i class="icon icon-chevron" aria-hidden="true"></i>
+            </button>
+            <button class="android-setting-row" id="idle-minutes-button" type="button" aria-haspopup="dialog">
+              <i class="icon icon-sliders" aria-hidden="true"></i><span>无操作自动断开</span><small id="idle-minutes-value">关闭</small><i class="icon icon-chevron" aria-hidden="true"></i>
+            </button>
+            <button class="android-setting-row" id="crash-logs" type="button" aria-haspopup="dialog">
+              <i class="icon icon-document" aria-hidden="true"></i><span>崩溃日志</span><i class="icon icon-chevron" aria-hidden="true"></i>
+            </button>
           </div>
         </section>
       </section>
@@ -127,10 +147,14 @@
           <div class="android-detail-state"><span>设备状态</span><strong class="device-state" id="android-detail-status"></strong></div>
         </div>
         <section id="android-windows-home" class="android-windows-home" aria-label="设备主页">
-          <button class="android-desktop-preview" type="button" id="android-connect">
-            <img id="android-desktop-thumb" alt="" hidden>
-            <span class="android-preview-symbol" aria-hidden="true"><i class="icon icon-monitor"></i></span><strong>进入桌面</strong>
-          </button>
+          <div class="android-desktop-entry">
+            <button class="android-desktop-preview" type="button" id="android-connect">
+              <img id="android-desktop-thumb" alt="" hidden>
+              <span class="android-preview-symbol" aria-hidden="true"><i class="icon icon-monitor"></i></span>
+              <span class="android-preview-copy" role="status"><strong id="android-connect-label" class="connection-status-text">进入桌面</strong><small id="android-connect-detail" hidden></small></span>
+            </button>
+            <button class="android-cancel-connect" id="android-cancel-connect" type="button" hidden>取消连接</button>
+          </div>
           <div class="android-device-launchers">
             <button type="button" id="android-files-entry"><span class="android-launch-symbol" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h7l5 5v1m-5-6v5h5M10 13h11m-3-3 3 3-3 3m3 3H10m3-3-3 3 3 3"/></svg></span>文件传输</button>
             <button type="button" id="android-watch"><span class="android-launch-symbol" aria-hidden="true"><i class="icon icon-eye"></i></span>观看模式</button>
@@ -149,11 +173,6 @@
           <button type="button" class="android-setting-row android-device-action android-delete" id="android-remove" aria-haspopup="dialog"><i class="icon icon-trash" aria-hidden="true"></i>删除设备</button>
         </div>
       </section>
-
-      <div class="host-panel" hidden>
-        <p id="host-description"></p><div id="code-area"><output id="invite-code"></output><button type="button" id="copy-button"></button></div>
-        <button type="button" id="create-button" disabled></button><button type="button" id="accessibility-button" hidden></button>
-      </div>
 
       <section class="session-strip" aria-label="连接状态" data-state="">
         <div class="strip-indicator" aria-hidden="true"><i></i></div>
@@ -287,13 +306,34 @@
   </dialog>
 
   <dialog id="settings-dialog" aria-labelledby="server-dialog-title">
-    <form id="settings-form">
+    <form class="android-settings-form" id="settings-form">
       <div class="dialog-heading"><h2 id="server-dialog-title">连接服务器</h2><button type="button" class="dialog-close" id="close-settings" aria-label="关闭"><i class="icon icon-close" aria-hidden="true"></i></button></div>
       <p id="server-help">两台设备需要使用同一个信令地址。你也可以填写自己部署的信令服务器地址。</p>
       <label for="server-url" class="field-title">信令地址</label>
       <input id="server-url" type="url" placeholder="wss://remote.example.com/ws" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="server-help server-error" required>
       <p class="field-error" id="server-error" role="alert" hidden></p>
       <button type="submit" class="button primary">保存地址</button>
+    </form>
+  </dialog>
+
+  <dialog id="proxy-dialog" aria-labelledby="proxy-dialog-title">
+    <form class="android-settings-form" id="proxy-form">
+      <div class="dialog-heading"><h2 id="proxy-dialog-title">网络代理</h2><button type="button" class="dialog-close" id="close-proxy" aria-label="关闭"><i class="icon icon-close" aria-hidden="true"></i></button></div>
+      <p id="proxy-help">代理用于登录和信令，画面与操作仍走 P2P。留空使用自动路由，输入 direct 强制直连。</p>
+      <label for="network-proxy" class="field-title">HTTP 或 SOCKS5 代理</label>
+      <input id="network-proxy" type="text" placeholder="socks5://192.168.1.10:1080" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="proxy-help proxy-error">
+      <p class="field-error" id="proxy-error" role="alert" hidden></p>
+      <button type="submit" class="button primary">保存代理</button>
+    </form>
+  </dialog>
+
+  <dialog id="idle-minutes-dialog" aria-labelledby="idle-minutes-title">
+    <form class="android-settings-form" id="idle-minutes-form">
+      <div class="dialog-heading"><h2 id="idle-minutes-title">无操作自动断开</h2><button type="button" class="dialog-close" id="close-idle-minutes" aria-label="关闭"><i class="icon icon-close" aria-hidden="true"></i></button></div>
+      <p id="idle-minutes-help">作为主控端时，超过设定时间未操作会自动断开。设为 0 时关闭。</p>
+      <label for="idle-minutes" class="field-title">等待时间（分钟）</label>
+      <input id="idle-minutes" type="number" inputmode="numeric" min="0" max="1440" step="1" value="0" aria-describedby="idle-minutes-help" required>
+      <button type="submit" class="button primary">保存</button>
     </form>
   </dialog>
 

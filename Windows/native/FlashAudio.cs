@@ -16,6 +16,22 @@ internal static class FlashAudio
     private interface IDevice {
         void Activate(ref Guid iid, uint context, IntPtr parameters, [MarshalAs(UnmanagedType.IUnknown)] out object client);
     }
+    [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IEndpointVolume {
+        void RegisterControlChangeNotify(IntPtr callback);
+        void UnregisterControlChangeNotify(IntPtr callback);
+        void GetChannelCount(out uint count);
+        void SetMasterVolumeLevel(float level, ref Guid context);
+        void SetMasterVolumeLevelScalar(float level, ref Guid context);
+        void GetMasterVolumeLevel(out float level);
+        void GetMasterVolumeLevelScalar(out float level);
+        void SetChannelVolumeLevel(uint channel, float level, ref Guid context);
+        void SetChannelVolumeLevelScalar(uint channel, float level, ref Guid context);
+        void GetChannelVolumeLevel(uint channel, out float level);
+        void GetChannelVolumeLevelScalar(uint channel, out float level);
+        void SetMute([MarshalAs(UnmanagedType.Bool)] bool muted, ref Guid context);
+        void GetMute([MarshalAs(UnmanagedType.Bool)] out bool muted);
+    }
     [StructLayout(LayoutKind.Sequential, Pack=2)]
     private struct Format {
         public ushort tag, channels;
@@ -43,11 +59,26 @@ internal static class FlashAudio
         void ReleaseBuffer(uint frames);
         void GetNextPacketSize(out uint frames);
     }
+    private static int OutputMute(IDevice device, string operation) {
+        if (operation != "get" && operation != "on" && operation != "off") return 2;
+        Guid iid = typeof(IEndpointVolume).GUID;
+        object instance;
+        device.Activate(ref iid, 23, IntPtr.Zero, out instance);
+        IEndpointVolume volume = (IEndpointVolume)instance;
+        Guid context = Guid.Empty;
+        if (operation != "get") volume.SetMute(operation == "on", ref context);
+        bool muted;
+        volume.GetMute(out muted);
+        Console.WriteLine(muted ? "muted" : "unmuted");
+        return 0;
+    }
+
     [MTAThread]
-    private static int Main() {
+    private static int Main(string[] args) {
         try {
             IDevice device;
             ((IDevices)new Enumerator()).GetDefaultAudioEndpoint(0, 0, out device);
+            if (args.Length != 0) return args.Length == 2 && args[0] == "--output-mute" ? OutputMute(device, args[1]) : 2;
             Guid iid = typeof(IAudioClient).GUID;
             object instance;
             device.Activate(ref iid, 23, IntPtr.Zero, out instance);

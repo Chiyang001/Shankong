@@ -113,6 +113,7 @@
     let login;
     let identity;
     let listening;
+    let androidHostSupported = false;
     let offlineListener;
     let retry;
     let listenFailures = 0;
@@ -231,6 +232,7 @@
 
     function clearLogin() {
       stopListening();
+      androidHostSupported = false;
       localDeviceRemoved = false;
       try { localStorage.removeItem(loginKey()); } catch { /* Clear the in-memory session as well. */ }
       login = identity = null;
@@ -267,8 +269,8 @@
         // A tunnel can lose a presence socket without delivering its close event.
         // Require two server observations of the same open listener before replacing it.
         const own = devices.find(device => device.id === identity?.id);
-        if (native.platform === 'windows' && own && !own.online && !localDeviceRemoved &&
-            allowsIncoming() && listenerAtStart === listening && listening?.readyState === WebSocket.OPEN) {
+        if (own && !own.online && !localDeviceRemoved && canListen() &&
+            listenerAtStart === listening && listening?.readyState === WebSocket.OPEN) {
           if (offlineListener === listening) {
             stopListening();
             listen();
@@ -340,7 +342,9 @@
     }
 
     async function requestDevice(device, watch = false, quickLaunch, signal, tool) {
-      if (!login || device.platform !== 'windows' || isBusy() || connecting || signal?.aborted) return;
+      const supported = device.platform === 'windows' || (device.platform === 'android' && native.platform === 'windows');
+      if (!login || !supported || device.id === identity?.id || !device.online || device.busy ||
+          isBusy() || connecting || signal?.aborted) return;
       const current = login;
       connecting = true;
       status = '';
@@ -360,8 +364,13 @@
       }
     }
 
+    function canListen() {
+      return native.capabilities.host && allowsIncoming() && (native.platform === 'windows' ||
+        (native.platform === 'android' && androidHostSupported && (!document.hidden || isBusy())));
+    }
+
     function listen() {
-      if (!login || !identity || listening || localDeviceRemoved || !allowsIncoming()) return;
+      if (!login || !identity || listening || localDeviceRemoved || !canListen()) return;
       const socket = new WebSocket(endpoint);
       listening = socket;
       const deadline = setTimeout(() => {
@@ -369,7 +378,9 @@
       }, 14000);
       socket.addEventListener('open', () => {
         if (listening === socket) {
-          socket.send(JSON.stringify({ type: 'listen-device', token: login.token, deviceId: identity.id }));
+          const presence = { type: 'listen-device', token: login.token, deviceId: identity.id };
+          if (native.platform === 'android') presence.androidHost = true;
+          socket.send(JSON.stringify(presence));
         }
       });
       socket.addEventListener('message', async ({ data }) => {
@@ -392,7 +403,7 @@
           if (isBusy()) throw new Error('设备正在连接。');
           const invite = await openInvite(identity, message);
           if (listening !== socket) return;
-          if (!allowsIncoming() || isBusy() || !begin('host', invite, { type: 'accept-device', token: login.token, requestId: message.requestId })) {
+          if (!canListen() || isBusy() || !begin('host', invite, { type: 'accept-device', token: login.token, requestId: message.requestId })) {
             throw new Error('设备暂时无法连接。');
           }
         } catch {
@@ -426,8 +437,8 @@
     }
 
     async function registerLocal(current, restore, canReplace = restore) {
-      const controllerOnly = native.platform === 'android';
-      if (!controllerOnly && (native.platform !== 'windows' || !native.capabilities.host)) return false;
+      const android = native.platform === 'android';
+      if (!android && (native.platform !== 'windows' || !native.capabilities.host)) return false;
       try {
         const device = await ownIdentity(current);
         if (!device || current !== login || localDeviceRemoved && !restore) return false;
@@ -436,9 +447,9 @@
         if (current !== login || identity !== device || localDeviceRemoved && !restore) return false;
         const controllerName = typeof information?.name === 'string'
           ? information.name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60) : '';
-        const name = controllerOnly ? (controllerName || `Android 设备 ${device.id.slice(0, 4)}`) : `Windows 电脑 ${device.id.slice(0, 4)}`;
+        const name = android ? (controllerName || `Android 设备 ${device.id.slice(0, 4)}`) : `Windows 电脑 ${device.id.slice(0, 4)}`;
         let phoneTag;
-        if (controllerOnly && information?.installationSource) {
+        if (android && information?.installationSource) {
           const source = information.installationSource;
           delete information.installationSource;
           phoneTag = encode(await crypto.subtle.digest('SHA-256', encoder.encode(JSON.stringify([
@@ -446,14 +457,15 @@
           ]))));
           if (current !== login || localDeviceRemoved && !restore) return false;
         }
-        await call('register-device', { phoneTag,
-          id: device.id, publicKey: device.publicKey, platform: native.platform, name, controllerOnly,
+        const registration = await call('register-device', { phoneTag,
+          id: device.id, publicKey: device.publicKey, platform: native.platform, name, controllerOnly: android,
           details: information
         });
         if (current !== login || localDeviceRemoved && !restore) return false;
         localDeviceRemoved = false;
         status = '';
-        if (!controllerOnly) listen();
+        androidHostSupported = android && registration.androidHost === true;
+        listen();
         render();
         void refresh();
         return true;
@@ -556,6 +568,7 @@
 
     function updateServer() {
       stopListening();
+      androidHostSupported = false;
       localDeviceRemoved = false;
       pendingRefresh = null;
       resetForm();
@@ -575,8 +588,12 @@
       if (!document.hidden || (native.platform === 'windows' && allowsIncoming())) refresh();
     }, 12000);
     function refreshOnReturn() {
-      if (document.hidden || !login) return;
-      if (native.platform === 'windows' && identity && !listening && !localDeviceRemoved && allowsIncoming()) listen();
+      if (document.hidden) {
+        if (native.platform === 'android' && !isBusy()) stopListening();
+        return;
+      }
+      if (!login) return;
+      listen();
       void refresh();
     }
     document.addEventListener('visibilitychange', refreshOnReturn);
@@ -588,7 +605,12 @@
     });
     panel.hidden = false;
     updateServer();
-    return { open, update: render, updateServer, refresh, renameDevice, removeDevice, connectDevice, restoreLocal,
+    return {
+      open, updateServer, refresh, renameDevice, removeDevice, connectDevice, restoreLocal,
+      update() {
+        if (native.platform === 'android' && document.hidden && !isBusy()) stopListening();
+        render();
+      },
       setDeviceView(listener) {
         showDevices = listener;
         list.replaceChildren();

@@ -206,7 +206,7 @@ export function createSignaling(config, sendCode) {
     switch (message.action) {
       case 'register-device':
         accounts.registerDevice(email, message);
-        return {};
+        return message.platform === 'android' ? { androidHost: true } : {};
       case 'rename-device':
         if (!isBase64url(message.deviceId, 22)) throw new AccountError('INVALID_DEVICE', '设备信息无效。');
         return { name: accounts.renameDevice(email, message.deviceId, message.name) };
@@ -262,7 +262,7 @@ export function createSignaling(config, sendCode) {
   function listenDevice(socket, state, message) {
     const auth = accounts.authenticate(message.token);
     const device = isBase64url(message.deviceId, 22) ? accounts.device(auth.email, message.deviceId) : null;
-    if (device?.platform !== 'windows') {
+    if (device?.platform !== 'windows' && !(device?.platform === 'android' && message.androidHost === true)) {
       if (isBase64url(message.deviceId, 22) && accounts.wasDeviceRemoved(auth.email, message.deviceId)) {
         throw new AccountError('DEVICE_REMOVED', '此设备已从账号移除。');
       }

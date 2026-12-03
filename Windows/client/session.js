@@ -5,33 +5,189 @@
   const FRAME_HEADER = 12;
   const SERVER_TIMEOUT = 15000;
   const RECONNECT_DELAY = 4500;
+  const defaultCaptureResolution = 1080;
+  const defaultCaptureRate = 60;
   const resolutionWidths = new Map([[480, 854], [720, 1280], [1080, 1920], [1440, 2560], [2160, 3840]]);
-  function videoBitrate({ bitrate, framerate, resolution }, track) {
-    if (bitrate) return bitrate * 1000000;
-    const height = resolution || track.getSettings().height || 1080;
-    const width = resolutionWidths.get(height) || Math.round(height * 16 / 9);
-    return Math.min(120000000, Math.max(2000000, Math.round(width * height * framerate * 0.16)));
+  const automaticResolutions = [2160, 1080, 720];
+  const captureSourceSizes = new WeakMap();
+  const gpuRequests = new Map();
+  let nextGpuRequest = 0;
+  let nextGpuOwner = 0;
+  if (typeof window !== 'undefined' && window.flashNative?.gpuFrame) {
+    window.addEventListener('message', event => {
+      if (event.source !== window || event.origin !== window.origin || event.data?.type !== 'flash-gpu-frame') return;
+      const { token, frame } = event.data;
+      if (!(frame instanceof VideoFrame)) return;
+      const request = gpuRequests.get(token);
+      if (request) request(frame);
+      else frame.close();
+    });
   }
 
-  function setVideoEncoderLimits(sender, quality) {
-    const parameters = sender.getParameters();
-    parameters.degradationPreference = 'maintain-resolution';
-    const encoding = parameters.encodings[0];
-    encoding.maxBitrate = videoBitrate(quality, sender.track);
-    encoding.maxFramerate = quality.framerate;
-    return sender.setParameters(parameters);
+  async function readGpuFrame(native, source, owner, resolution, rate, allowUnchanged, timestamp) {
+    const token = ++nextGpuRequest;
+    let timer, received, transferred, expired = false;
+    const ready = new Promise(resolve => {
+      timer = setTimeout(() => { expired = true; resolve(null); }, 2000);
+      gpuRequests.set(token, frame => {
+        if (expired || received) frame.close();
+        else { received = frame; resolve(frame); }
+      });
+    });
+    try {
+      const result = await native.gpuFrame(source, owner, resolution, rate, allowUnchanged, token, timestamp);
+      if (result === 'idle') return { unchanged: true };
+      if (result !== 'frame') return null;
+      transferred = await ready;
+      return transferred ? { gpuFrame: transferred, accelerated: true } : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+      gpuRequests.delete(token);
+      if (received && received !== transferred) received.close();
+    }
+  }
+
+  function videoBitrate({ bitrate, framerate, resolution }, track) {
+    if (bitrate) return bitrate * 1000000;
+    const height = resolution || track.getSettings().height || defaultCaptureResolution;
+    const width = resolutionWidths.get(height) || Math.round(height * 16 / 9);
+    return Math.min(80000000, Math.max(1000000, Math.round(width * height * (framerate || defaultCaptureRate) * 0.085)));
+  }
+
+  function videoBitrateCeiling(phase, quality, track) {
+    const resolution = quality.resolution === 0 ? automaticResolutionLimit(track) : quality.resolution;
+    if (!phase.interactiveWan) return videoBitrate({ ...quality, resolution }, track);
+    const suitable = videoBitrate({ resolution, bitrate: 0, framerate: Math.min(defaultCaptureRate, quality.framerate || defaultCaptureRate) }, track);
+    return quality.bitrate ? Math.min(quality.bitrate * 1000000, suitable) : suitable;
+  }
+
+  function updateVideoSender(phase, update) {
+    const sender = phase.videoSender;
+    const pending = (phase.senderUpdates ?? Promise.resolve()).catch(() => {}).then(() => {
+      if (!sender?.track || phase.pc.signalingState === 'closed') return false;
+      const parameters = sender.getParameters();
+      if (!parameters.encodings?.length || update(parameters, sender.track) === false) return false;
+      return sender.setParameters(parameters).then(() => true);
+    });
+    phase.senderUpdates = pending;
+    return pending;
+  }
+
+  function automaticResolutionLimit(track) {
+    return automaticResolutionForSize(captureSourceSizes.get(track) ?? track.getSettings());
+  }
+
+  function automaticResolutionForSize({ width, height } = {}) {
+    if (!(width > 0 && height > 0)) return defaultCaptureResolution;
+    const shortEdge = Math.min(width, height), longEdge = Math.max(width, height);
+    if (shortEdge >= 2160 && longEdge >= 3840) return 2160;
+    return shortEdge >= 1080 ? 1080 : 720;
+  }
+
+  function videoBitsPerFrame(track, resolution) {
+    const maxWidth = resolutionWidths.get(resolution);
+    const { width, height } = captureSourceSizes.get(track) ?? track.getSettings();
+    if (!(width > 0 && height > 0)) return maxWidth * resolution * 0.04;
+    const scale = Math.min(1, maxWidth / Math.max(width, height), resolution / Math.min(width, height));
+    return width * height * scale * scale * 0.04;
+  }
+
+  function automaticFrameRate(track, bitrate, resolution, observedBitsPerFrame) {
+    const fullPictureBudget = videoBitsPerFrame(track, resolution);
+    // Leave room for a change in scene complexity. A small moving region need not
+    // pay the full-screen estimate on every frame.
+    const bitsPerFrame = observedBitsPerFrame > 0
+      ? Math.min(fullPictureBudget, Math.max(fullPictureBudget / 4, observedBitsPerFrame * 2)) : fullPictureBudget;
+    return [60, 30, 15].find(rate => bitrate >= bitsPerFrame * rate) ?? 15;
+  }
+
+  function averageVideoDelay(inbound, previous, total, count) {
+    const frames = inbound[count] - previous[count];
+    const delay = (inbound[total] - previous[total]) * 1000 / frames;
+    return frames >= 5 && Number.isFinite(delay) && delay >= 0 ? Math.min(2000, Math.round(delay)) : undefined;
+  }
+
+  function setVideoEncoderLimits(phase, quality, cap = Infinity, current = () => true, automaticRate = defaultCaptureRate) {
+    return updateVideoSender(phase, (parameters, track) => {
+      if (!current()) return false;
+      // Capture chooses the resolution. Congestion can lower quality or FPS within that size.
+      parameters.degradationPreference = 'maintain-resolution';
+      const encoding = parameters.encodings[0];
+      encoding.maxBitrate = Math.min(videoBitrateCeiling(phase, quality, track), cap);
+      const rate = quality.framerate || automaticRate;
+      encoding.maxFramerate = phase.interactiveWan ? Math.min(defaultCaptureRate, rate) : rate;
+      encoding.scaleResolutionDownBy = 1;
+    });
   }
 
   function isHevcCodec(codec) {
     return codec.mimeType.toLowerCase() === 'video/h265';
   }
 
-  function preferHevc(transceiver, endpoint) {
+  function preferHevc(transceiver, endpoint, allowVp) {
     const codecs = endpoint.getCapabilities?.('video')?.codecs;
-    if (!transceiver?.setCodecPreferences || !codecs?.some(isHevcCodec)) return;
+    if (!transceiver?.setCodecPreferences || !codecs?.length || (allowVp && !codecs.some(isHevcCodec))) return;
+    const allowed = allowVp ? codecs : codecs.filter(codec => !/^video\/vp/i.test(codec.mimeType));
     try {
-      transceiver.setCodecPreferences([...codecs.filter(isHevcCodec), ...codecs.filter(codec => !isHevcCodec(codec))]);
-    } catch { /* Keep the engine's codec order if it rejects the preferences. */ }
+      transceiver.setCodecPreferences([...allowed.filter(isHevcCodec), ...allowed.filter(codec => !isHevcCodec(codec))]);
+    } catch { /* The Windows SDP filter still enforces the codec restriction. */ }
+  }
+
+  let androidReceiveCodecs;
+  async function androidVideoCodecs() {
+    const codecs = RTCRtpReceiver.getCapabilities?.('video')?.codecs;
+    const media = globalThis.navigator?.mediaCapabilities;
+    if (!codecs?.length || !media?.decodingInfo) return;
+    // Test the actual WebRTC profiles offered by WebView, including their fmtp parameters.
+    const ranks = new Map();
+    let timer;
+    const probe = Promise.all(codecs.filter(codec => /^video\/(h26[45]|av1)$/i.test(codec.mimeType)).map(async codec => {
+      const contentType = [codec.mimeType, codec.sdpFmtpLine].filter(Boolean).join(';');
+      try {
+        const result = await media.decodingInfo({ type: 'webrtc',
+          video: { contentType, width: 1920, height: 1080, bitrate: 6000000, framerate: 60 } });
+        if (result.supported && result.powerEfficient) ranks.set(codec, result.smooth ? 2 : 1);
+      } catch { /* Older WebViews may not report WebRTC decoder capabilities. */ }
+    }));
+    await Promise.race([probe, new Promise(resolve => { timer = setTimeout(resolve, 300); })]);
+    clearTimeout(timer);
+    if (!ranks.size) return;
+    return [...codecs].sort((a, b) => (ranks.get(b) ?? 0) - (ranks.get(a) ?? 0) || Number(isHevcCodec(b)) - Number(isHevcCodec(a)));
+  }
+
+  function minimizeVideoBuffer(receiver) {
+    for (const property of ['jitterBufferTarget', 'playoutDelayHint']) {
+      if (!(property in receiver)) continue;
+      try { receiver[property] = 0; return; }
+      catch { /* Try the older WebView hint if the standard setter is unavailable. */ }
+    }
+  }
+
+  function windowsVideoSdp(sdp) {
+    const newline = sdp.includes('\r\n') ? '\r\n' : '\n';
+    return sdp.split(/(?=^m=)/m).map(section => {
+      const lines = section.split(newline);
+      const media = /^(m=video\s+(?!0(?:[\s/]|$))\d+(?:\/\d+)?\s+\S+\s+)(.+)$/.exec(lines[0]);
+      if (!media) return section;
+      const codecs = new Map(lines.flatMap(line => {
+        const match = /^a=rtpmap:(\d+)\s+([^/\s]+)\//i.exec(line);
+        return match ? [[match[1], match[2].toLowerCase()]] : [];
+      }));
+      const removed = new Set([...codecs].filter(([, codec]) => codec.startsWith('vp')).map(([payload]) => payload));
+      if (!removed.size) return section;
+      for (const line of lines) {
+        const match = /^a=fmtp:(\d+)\s+(?:.*;\s*)?apt\s*=\s*(\d+)(?:\s*;|\s*$)/i.exec(line);
+        if (match && codecs.get(match[1]) === 'rtx' && removed.has(match[2])) removed.add(match[1]);
+      }
+      const payloads = media[2].trim().split(/\s+/).filter(payload => !removed.has(payload));
+      if (!payloads.some(payload => codecs.has(payload) && !/^(?:rtx|red|ulpfec|flexfec(?:-03)?)$/.test(codecs.get(payload)))) {
+        throw new Error('双方需要支持 HEVC、H.264 或 AV1 等非 VP 系列的画面编码。');
+      }
+      lines[0] = media[1] + payloads.join(' ');
+      return lines.filter(line => !removed.has(/^a=(?:rtpmap|fmtp|rtcp-fb):(\d+)(?:\s|$)/i.exec(line)?.[1])).join(newline);
+    }).join('');
   }
 
   function prefersHevc(sdp) {
@@ -118,7 +274,7 @@
   }
 
   class FlashSession {
-    static defaultVideoQuality = Object.freeze({ resolution: 1080, framerate: 60, bitrate: 0 });
+    static defaultVideoQuality = Object.freeze({ resolution: defaultCaptureResolution, framerate: 0, bitrate: 0 });
 
     constructor({ url, invite, role, native, notify, pairing }) {
       Object.assign(this, { url, invite, role, native, notify, pairing });
@@ -214,7 +370,8 @@
             this.preparePeer();
             this.hasPeer = true;
             this.challenge = Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('');
-            this.approvalTimer = setTimeout(() => this.fail('对方未在约定时间内确认共享。'), 120000);
+            this.approvalTimer = setTimeout(() => this.fail(this.waitingForUnlock
+              ? '等待被控电脑解锁超时，请解锁后重试。' : '对方未在约定时间内确认共享。'), 120000);
             let controllerName;
             try {
               const name = this.native.platform === 'android'
@@ -224,12 +381,17 @@
             this.canReceiveHevc = await FlashHevc.canReceive();
             if (this.closed) return;
             await this.send({ hevc: this.canReceiveHevc, type: 'knock', challenge: this.challenge, separateCursor: this.native.platform === 'windows',
-              remoteCursor: this.native.platform === 'android', captureState: true,
+              remoteCursor: this.native.platform === 'android', captureState: true, interactiveVideo: true, automaticQuality: true,
+              desktopLatency: this.native.platform === 'windows', desktopDirectPaint: this.native.platform === 'windows',
               desktopTabs: ['android', 'windows'].includes(this.native.platform), controllerName, startViewOnly: this.startViewOnly === true,
               clipboard: !!this.native.receiveClipboard, clipboardBridge: !!this.native.clipboardSelection && !!globalThis.FlashClipboardBridge,
               clipboardRich: !!this.native.clipboardSelection && !!globalThis.FlashClipboardBridge && this.native.capabilities.clipboardRich !== false,
+              clipboardDeferred: typeof this.native.onClipboardVirtualPaste === 'function',
               clipboardFiles: this.native.capabilities.clipboardFiles !== false,
               reconnect: true, fastPointer: true, audio: ['android', 'windows'].includes(this.native.platform),
+              androidPlaybackAudio: this.native.platform === 'windows',
+              remoteDesktop: this.pairing?.type === 'connect-device' && !this.startViewOnly && !this.deviceTool &&
+                typeof this.native.localRemoteDesktopTarget === 'function',
               files: !!globalThis.FlashFileTransfer && typeof this.native.saveFile === 'function',
               terminal: !!globalThis.FlashRemoteTerminal && this.pairing?.type === 'connect-device' });
           }
@@ -238,7 +400,8 @@
         case 'peer':
           if (this.role !== 'host' || !this.ready || this.hasPeer) return;
           this.hasPeer = true;
-          this.approvalTimer = setTimeout(() => this.fail('共享请求已超时。'), 120000);
+          this.approvalTimer = setTimeout(() => this.fail(this.waitingForUnlock
+            ? '等待本机解锁超时，共享请求已结束。' : '共享请求已超时。'), 120000);
           return;
         case 'signal':
           if (this.hasPeer) {
@@ -274,13 +437,13 @@
     captureState(track) {
       if (!track) return { cursorInVideo: this.remoteCursor === true };
       return {
-        capturePath: this.acceleratedTracks?.has(track) ? 'dxgi' : 'compatibility',
+        capturePath: this.gpuTracks?.has(track) ? 'gpu' : this.acceleratedTracks?.has(track) ? 'dxgi' : 'compatibility',
         cursorInVideo: this.remoteCursor === true && !this.separateCursor,
       };
     }
 
     setCaptureState(message) {
-      this.capturePath = ['native', 'compatibility', 'dxgi'].includes(message.capturePath) ? message.capturePath : '';
+      this.capturePath = ['native', 'compatibility', 'dxgi', 'gpu'].includes(message.capturePath) ? message.capturePath : '';
       this.cursorInVideo = message.cursorInVideo === true;
     }
 
@@ -289,7 +452,7 @@
       const output = context.createMediaStreamDestination();
       let next = 0;
       const unsubscribe = this.native.onSystemAudio(bytes => {
-        if (context.state !== 'running' || next > context.currentTime + 0.25) return;
+        if (context.state !== 'running' || !bytes.byteLength || bytes.byteLength % 4 || next > context.currentTime + 0.25) return;
         const frames = bytes.byteLength / 4;
         const buffer = context.createBuffer(2, frames, 48000);
         const pcm = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -311,53 +474,101 @@
         output.stream.getTracks().forEach(track => track.stop());
         void context.close();
       };
+      let resumeTimer;
       try {
-        await context.resume();
+        if (this.native.platform === 'android') {
+          await Promise.race([context.resume(), new Promise(resolve => { resumeTimer = setTimeout(resolve, 1200); })]);
+        } else await context.resume();
         if (this.closed || !this.stopSystemAudio) return;
-        if (await this.native.startSystemAudio() && !this.closed && this.stopSystemAudio) {
+        if (context.state === 'running' && await this.native.startSystemAudio() && !this.closed && this.stopSystemAudio) {
           this.stream.addTrack(output.stream.getAudioTracks()[0]);
           return;
         }
       } catch { /* The playback device may be unavailable. */ }
+      finally { clearTimeout(resumeTimer); }
       this.stopSystemAudio?.();
     }
 
     async captureVideo(sourceId) {
       const currentQuality = () => this.videoQuality || FlashSession.defaultVideoQuality;
+      const sourceSize = await this.native.captureSourceSize?.(sourceId).catch(() => null);
+      const limit = sourceSize ? automaticResolutionForSize(sourceSize) : 2160;
+      const captureResolution = () => currentQuality().resolution ||
+        Math.min(this.phase?.videoResolution ?? defaultCaptureResolution, limit);
+      const captureRate = () => Math.min(currentQuality().framerate || this.phase?.videoFrameRate || defaultCaptureRate,
+        this.phase?.interactiveWan ? defaultCaptureRate : Infinity);
       const paced = this.native.compatibilityPacing === true;
       if (typeof MediaStreamTrackGenerator === 'function' && typeof ImageDecoder === 'function') {
         const track = new MediaStreamTrackGenerator({ kind: 'video' });
+        if (sourceSize) captureSourceSizes.set(track, sourceSize);
         const writer = track.writable.getWriter();
         const timestamp = () => Math.round(performance.now() * 1000);
         let raw = true;
-        const read = () => {
-          const { resolution, framerate } = currentQuality();
-          return this.native.compatibilityFrame(sourceId, resolution || 1080,
-            this.remoteCursor === true && !this.separateCursor, raw, paced ? framerate : undefined);
+        let useGpu = Boolean(this.control && this.desktopLatency && this.separateCursor && this.native.gpuFrame);
+        let gpuOwner, gpuStarted = false;
+        const stopGpu = async () => {
+          if (!gpuOwner) return;
+          const owner = gpuOwner;
+          gpuOwner = undefined;
+          gpuStarted = false;
+          await this.native.stopGpuCapture(sourceId, owner).catch(() => {});
         };
-        const write = async image => {
+        let lastFrameAt = -Infinity;
+        let lastPulse = -Infinity;
+        const read = async (allowUnchanged = false) => {
+          const refresh = this.captureRefreshTrack === track;
+          if (refresh) this.captureRefreshTrack = undefined;
+          const phase = this.phase;
+          const now = performance.now();
+          const interactive = phase?.desktopQuality && phase.connected && !this.peerStartedViewOnly &&
+            phase.videoSender?.track === track;
+          const bursting = now < (phase?.captureBurstUntil ?? 0);
+          // Keep the steady heartbeat and fill short gaps after local input.
+          const pulse = interactive && (bursting && phase.localNetwork
+            ? now - lastFrameAt >= 24 : now - lastPulse >= (bursting ? 72 : 125));
+          if (pulse) lastPulse = now;
+          const resolution = captureResolution();
+          const rate = captureRate();
+          const skipUnchanged = allowUnchanged && !refresh && !pulse;
+          if (useGpu && raw && (resolution === 720 || resolution === 1080)) {
+            gpuOwner ??= ++nextGpuOwner;
+            const frame = await readGpuFrame(this.native, sourceId, gpuOwner, resolution, rate, skipUnchanged, timestamp());
+            if (frame?.gpuFrame) { gpuStarted = true; return frame; }
+            if (frame?.unchanged && gpuStarted) return frame;
+            useGpu = false;
+          }
+          if (gpuOwner) await stopGpu();
+          return this.native.compatibilityFrame(sourceId, resolution,
+            this.remoteCursor === true && !this.separateCursor, raw, paced ? rate : undefined, skipUnchanged);
+        };
+        const write = async (image, capturedAt = timestamp()) => {
           if (!image) throw new Error('显示器暂时无法采集。');
           let frame;
           this.acceleratedTracks ??= new WeakSet();
+          this.gpuTracks ??= new WeakSet();
           const accelerated = image.accelerated === true;
-          if (this.acceleratedTracks.has(track) !== accelerated) {
+          const gpu = Boolean(image.gpuFrame);
+          if (this.acceleratedTracks.has(track) !== accelerated || this.gpuTracks.has(track) !== gpu) {
             if (accelerated) this.acceleratedTracks.add(track);
             else this.acceleratedTracks.delete(track);
+            if (gpu) this.gpuTracks.add(track);
+            else this.gpuTracks.delete(track);
             const phase = this.phase;
             if (phase?.videoSender?.track === track && phase.controlChannel?.readyState === 'open') {
               try { phase.controlChannel.send(JSON.stringify({ type: 'capture-state', ...this.captureState(track) })); }
               catch { /* The captured display can change while reporting its capture path. */ }
             }
           }
-          if (image.data) {
+          if (image.gpuFrame) frame = image.gpuFrame;
+          else if (image.data) {
             frame = new VideoFrame(image.data, { format: 'I420', codedWidth: image.width, codedHeight: image.height,
               colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false },
-              timestamp: timestamp(), transfer: [image.data.buffer] });
+              timestamp: capturedAt, transfer: [image.data.buffer] });
           } else {
             const decoder = new ImageDecoder({ type: 'image/jpeg', data: image });
             try {
               const decoded = await decoder.decode();
-              try { frame = new VideoFrame(decoded.image, { timestamp: timestamp() }); }
+              try { frame = new VideoFrame(decoded.image, { timestamp: capturedAt }); }
               finally { decoded.image.close(); }
             } finally { decoder.close(); }
           }
@@ -371,40 +582,72 @@
             await write(await read());
           }
           const stream = new MediaStream([track]);
+          const live = () => !this.closed && track.readyState === 'live';
+          let latest, submitting, writeError;
+          const submitLatest = async () => {
+            try {
+              while (latest && live()) {
+                const { image, capturedAt } = latest;
+                latest = undefined;
+                await write(image, capturedAt);
+              }
+            } catch (error) {
+              writeError = error;
+            } finally { submitting = undefined; }
+          };
           const pump = async () => {
-            let pending = paced ? null : read().catch(() => null);
             let missingSince;
             try {
-              while (!this.closed && track.readyState === 'live') {
+              while (live()) {
                 const started = performance.now();
-                const bytes = await (pending ?? read().catch(() => null));
-                if (this.closed || track.readyState !== 'live') break;
-                if (!paced) pending = read().catch(() => null);
-                if (bytes) { await write(bytes); missingSince = undefined; }
-                else {
+                const bytes = await read(true).catch(() => null);
+                if (!live() || writeError) {
+                  bytes?.gpuFrame?.close();
+                  if (writeError) throw writeError;
+                  break;
+                }
+                if (bytes) {
+                  if (!bytes.unchanged) {
+                    lastFrameAt = performance.now();
+                    // While the writer is busy, retain just the newest available image.
+                    latest?.image.gpuFrame?.close();
+                    latest = { image: bytes, capturedAt: timestamp() };
+                    submitting ??= submitLatest();
+                  }
+                  missingSince = undefined;
+                } else {
                   missingSince ??= started;
                   if (started - missingSince > 10000) throw new Error('显示器暂时无法采集。');
                 }
-                const delay = bytes ? (paced ? 0 : 1000 / currentQuality().framerate - (performance.now() - started)) : 150;
+                const retryDelay = started - (missingSince ?? started) < 200 ? 16 : 100;
+                const delay = bytes ? (paced ? 0 : 1000 / captureRate() - (performance.now() - started)) : retryDelay;
                 if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
               }
             } catch {
               if (!this.closed && this.stream?.getVideoTracks().includes(track)) void this.screenTrackEnded({ target: track });
-            } finally { writer.releaseLock(); }
+            } finally {
+              latest?.image.gpuFrame?.close();
+              latest = undefined;
+              try { await submitting; }
+              finally {
+                writer.releaseLock();
+                await stopGpu();
+              }
+            }
           };
           void pump();
           return stream;
         } catch {
           writer.releaseLock();
           track.stop();
+          await stopGpu();
         }
       }
       const canvas = document.createElement('canvas');
       const context = canvas.getContext('2d', { alpha: false });
       const draw = async () => {
-        const { resolution, framerate } = currentQuality();
-        const bytes = await this.native.compatibilityFrame(sourceId, resolution || 1080,
-          this.remoteCursor === true && !this.separateCursor, false, paced ? framerate : undefined);
+        const bytes = await this.native.compatibilityFrame(sourceId, captureResolution(),
+          this.remoteCursor === true && !this.separateCursor, false, paced ? captureRate() : undefined);
         if (!bytes || this.closed) throw new Error('显示器暂时无法采集。');
         const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
         try {
@@ -418,6 +661,7 @@
       await draw();
       const stream = canvas.captureStream(0);
       const track = stream.getVideoTracks()[0];
+      if (sourceSize) captureSourceSizes.set(track, sourceSize);
       track.requestFrame();
       let missingSince;
       const next = async () => {
@@ -435,10 +679,65 @@
           return;
         }
         if (paced) void next();
-        else setTimeout(next, Math.max(0, 1000 / currentQuality().framerate - (performance.now() - started)));
+        else setTimeout(next, Math.max(0, 1000 / captureRate() - (performance.now() - started)));
       };
       setTimeout(next, 0);
       return stream;
+    }
+
+    async prepareApprovedCapture() {
+      const sameAccount = this.pairing?.type === 'accept-device';
+      const prepare = () => this.native.prepareCapture(this.control, sameAccount, this.peerSupportsAndroidAudio);
+      let source = await prepare();
+      if (source !== null || this.closed || !sameAccount || this.native.platform !== 'windows') return source;
+
+      this.waitingForUnlock = true;
+      this.notify('waiting-unlock');
+      const remoteDesktop = this.peerRemoteDesktop && !this.peerStartedViewOnly
+        ? await this.native.lockedRemoteDesktop?.().catch(() => undefined) : undefined;
+      if (this.closed) return source;
+      await this.send({ type: 'host-locked', challenge: this.challenge, remoteDesktop: remoteDesktop ?? undefined });
+      // A locked host has no capture grant. Try again only while this request is still open.
+      while (!this.closed && source === null) {
+        await new Promise(resolve => setTimeout(resolve, 750));
+        if (!this.closed) source = await prepare();
+      }
+      this.waitingForUnlock = false;
+      if (!this.closed) this.notify('preparing');
+      return source;
+    }
+
+    async approveDeviceRequest() {
+      if (this.closed || !this.hasPeer || this.captureStarted || this.role !== 'host' ||
+          this.pairing?.type !== 'accept-device') return;
+      if (this.native.platform !== 'android') return this.approve(true);
+      if (this.peerStartedViewOnly) return this.approve(false);
+      const ready = await this.native.accessibilityReady().catch(() => false);
+      if (this.closed) return;
+      if (ready) return this.approve(true);
+      try { await this.send({ type: 'reject', challenge: this.challenge, touchRequired: true }); }
+      finally { this.fail('请在系统无障碍设置中启用「闪控远程触控」，然后重新连接。'); }
+    }
+
+    async openLockedRemoteDesktop(offer) {
+      if (offer?.state !== 'ready' || this.startViewOnly || this.deviceTool || this.native.platform !== 'windows' ||
+          !this.native.localRemoteDesktopTarget || !this.native.openRemoteDesktop) return;
+      const stillWaiting = () => !this.closed && this.waitingForUnlock;
+      try {
+        const target = await this.native.localRemoteDesktopTarget(offer);
+        if (!stillWaiting()) return;
+        if (!target) {
+          this.notify('waiting-unlock', { state: 'off-link' });
+          return;
+        }
+        this.notify('waiting-unlock', { state: 'opening' });
+        const opened = await this.native.openRemoteDesktop(target);
+        if (!stillWaiting()) return;
+        if (opened) this.close('已打开 Windows 远程桌面，请在系统窗口登录。');
+        else this.notify('waiting-unlock', { state: 'launch-failed' });
+      } catch {
+        if (stillWaiting()) this.notify('waiting-unlock', { state: 'launch-failed' });
+      }
     }
 
     async approve(control) {
@@ -461,8 +760,11 @@
       this.nativeStop = this.native.onCaptureStopped?.(capturedEnded);
       window.addEventListener('flash-capture-ended', capturedEnded);
       try {
-        const sourceId = await this.native.prepareCapture(this.control, this.pairing?.type === 'accept-device');
+        const sourceId = await this.prepareApprovedCapture();
         if (this.closed) return;
+        if (this.native.platform === 'android' && !this.native.capabilities.keyboard) {
+          this.clipboardSupported = this.clipboardBridge = false;
+        }
         this.preparePeer();
         if (this.captureMode === 'video') {
           const stream = await this.captureVideo(sourceId);
@@ -472,7 +774,7 @@
           }
           this.stream = stream;
           const track = stream.getVideoTracks()[0];
-          track.contentHint = 'detail';
+          track.contentHint = this.control && !this.peerStartedViewOnly ? 'motion' : 'detail';
           track.addEventListener('ended', this.screenTrackEnded, { once: true });
         } else {
           this.frameListener = event => {
@@ -483,33 +785,42 @@
           window.addEventListener('flash-frame', this.frameListener);
         }
         await this.native.setShareState(true, this.control, this.viewerUsesLocalCursor === true);
-        if (!this.closed && this.stream && this.native.startSystemAudio && this.peerSupportsAudio && this.audioSharingAllowed?.()) {
+        const shareAudio = this.native.platform === 'android' ? this.peerSupportsAndroidAudio : this.audioSharingAllowed?.();
+        if (!this.closed && this.native.startSystemAudio && this.peerSupportsAudio && shareAudio) {
+          this.stream ??= new MediaStream();
           await this.attachSystemAudio();
         }
         if (this.closed) return;
         const accountShared = this.pairing?.type === 'accept-device';
-        const [count, preferences] = await Promise.all([this.native.getDisplayCount?.(),
-          accountShared ? this.native.getPreferences?.() : null]);
+        const [count, preferences, screenAnnotations] = await Promise.all([this.native.getDisplayCount?.(),
+          accountShared ? this.native.getPreferences?.() : null, this.control && this.native.supportsScreenAnnotation?.()]);
         this.displayCount = count || 1;
         this.displayIndex = 0;
+        this.screenAnnotations = screenAnnotations === true;
         this.powerAllowed = this.control && accountShared && preferences?.allowPower === true;
         this.appLaunchAllowed = this.control && this.pairing?.type === 'accept-device' && typeof this.native.launchRemoteApp === 'function';
         clearTimeout(this.approvalTimer);
         await this.send({ type: 'accept', challenge: this.challenge, platform: this.native.platform, displays: this.displayCount, reconnect: true,
           ...this.captureState(this.stream?.getVideoTracks()[0]), clipboard: this.control && this.clipboardSupported,
           clipboardBridge: this.control && this.clipboardBridge,
+          clipboardTextSync: this.control && this.clipboardBridge && typeof this.native.clipboardSyncText === 'function',
           clipboardFiles: this.control && this.clipboardBridge && this.peerSupportsClipboardFiles && this.fileSharingAllowed?.(),
           clipboardRich: this.control && this.clipboardRich,
+          clipboardDeferred: this.clipboardDeferred === true,
           audio: this.stream?.getAudioTracks().length > 0,
+          hostAudioMute: this.control && typeof this.native.hostAudioMute === 'function', screenAnnotations: this.screenAnnotations,
           fileBrowser: accountShared && typeof this.native.browseFiles === 'function',
           fileRequest: typeof this.native.selectFileForPeer === 'function',
           fileDestination: accountShared && this.peerSupportsFiles && this.fileSharingAllowed?.() &&
             typeof preferences?.downloadDirectory === 'string' ? preferences.downloadDirectory.slice(0, 512) : undefined,
           power: this.powerAllowed === true,
           screenModes: this.appLaunchAllowed && typeof this.native.screenMode === 'function',
+          monitorPrivacy: this.appLaunchAllowed && typeof this.native.screenMode === 'function',
           desktopTabs: this.desktopTabs,
           launchApps: this.appLaunchAllowed === true,
           viewerOptions: this.native.platform === 'windows', resolutionOptions: this.native.platform === 'windows',
+          automaticQuality: this.native.platform === 'windows',
+          desktopLatency: this.desktopLatency,
           mode: this.captureMode, control: this.control, keyboard: this.control && this.native.capabilities.keyboard === true,
           touch: this.control && this.native.capabilities.touch === true,
           timedTap: this.control && this.native.platform === 'windows' });
@@ -538,46 +849,81 @@
         this.peerStartedViewOnly = message.startViewOnly === true;
         this.peerSupportsFiles = message.files === true;
         this.peerSupportsAudio = message.audio === true;
+        this.peerSupportsAndroidAudio = this.peerSupportsAudio && message.androidPlaybackAudio === true;
+        this.peerInteractiveVideo = message.interactiveVideo === true;
+        this.peerAutomaticQuality = message.automaticQuality === true;
+        this.desktopLatency = this.native.platform === 'windows' && message.desktopLatency === true;
+        this.peerDesktopDirectPaint = this.desktopLatency && message.desktopDirectPaint === true;
         this.peerHevc = message.hevc === true && !!this.native.startHevc && typeof MediaStreamTrackProcessor === 'function';
         this.peerFastPointer = message.fastPointer === true;
         this.remoteCursor = message.remoteCursor === true;
         this.separateCursor = message.separateCursor === true;
         this.peerCaptureState = message.captureState === true;
         this.desktopTabs = message.desktopTabs === true && typeof this.native.virtualDesktop === 'function';
-        this.clipboardSupported = message.clipboard === true && !!this.native.readHostClipboard;
         this.clipboardBridge = message.clipboardBridge === true && !!this.native.clipboardSelection && !!globalThis.FlashClipboardBridge;
+        this.clipboardSupported = message.clipboard === true && (this.clipboardBridge || !!this.native.readHostClipboard);
         this.peerSupportsClipboardFiles = message.clipboardFiles !== false;
-        this.clipboardRich = this.clipboardBridge && message.clipboardRich === true;
+        this.clipboardRich = this.clipboardBridge && message.clipboardRich === true && this.native.capabilities.clipboardRich !== false;
+        this.clipboardDeferred = this.clipboardRich && message.clipboardDeferred === true &&
+          typeof this.native.clipboardSourceActivate === 'function';
         this.viewerUsesLocalCursor = message.localCursor === true;
         this.peerSupportsTerminal = message.terminal === true;
+        this.peerRemoteDesktop = message.remoteDesktop === true;
         this.peerCanReconnect = message.reconnect === true;
         this.notify('request');
         return;
       }
       if (this.role === 'controller') {
+        const androidControlRequest = this.native.platform === 'windows' && this.devicePlatform !== 'windows' &&
+          this.pairing?.type === 'connect-device' && !this.startViewOnly;
+        const touchRequired = '请在被控手机上启用「闪控远程触控」，然后重新连接。';
+        if (type === 'host-locked' && this.challenge && message.challenge === this.challenge &&
+            this.pairing?.type === 'connect-device' && this.devicePlatform !== 'android' && !this.captureMode) {
+          if (this.waitingForUnlock) return;
+          this.waitingForUnlock = true;
+          this.notify('waiting-unlock', message.remoteDesktop);
+          void this.openLockedRemoteDesktop(message.remoteDesktop);
+          return;
+        }
         if (type === 'accept' && message.challenge === this.challenge && !this.captureMode && ['video', 'frames'].includes(message.mode)) {
-          if (message.mode !== 'video' || (message.platform && message.platform !== 'windows')) {
-            this.fail('闪控目前只支持连接 Windows 电脑。');
+          const androidShare = message.platform === 'android' && message.mode === 'frames' &&
+            this.native.platform === 'windows' && this.devicePlatform !== 'windows';
+          const windowsShare = message.mode === 'video' && this.devicePlatform !== 'android' &&
+            (!message.platform || message.platform === 'windows');
+          if (!androidShare && !windowsShare) {
+            this.fail('此客户端不支持对方使用的共享模式。');
+            return;
+          }
+          if (androidShare && androidControlRequest && message.control !== true) {
+            this.fail(touchRequired);
             return;
           }
           clearTimeout(this.approvalTimer);
+          this.waitingForUnlock = false;
           this.approvalTimer = setTimeout(() => this.fail(P2P_ERROR), DIRECT_TIMEOUT);
           this.captureMode = message.mode;
           this.control = message.control === true;
+          this.screenAnnotations = windowsShare && this.control && message.screenAnnotations === true;
           this.desktopTabs = this.control && message.desktopTabs === true && ['android', 'windows'].includes(this.native.platform);
           this.keyboard = this.control && message.keyboard === true;
           this.touch = this.control && message.touch === true;
           this.timedTap = this.control && message.timedTap === true;
           this.viewerOptions = message.viewerOptions === true;
           this.resolutionOptions = message.resolutionOptions === true;
+          this.automaticQualityOptions = message.automaticQuality === true;
+          this.desktopLatency = this.native.platform === 'windows' && message.desktopLatency === true;
           this.displayCount = Number.isInteger(message.displays) ? Math.max(1, Math.min(16, message.displays)) : 1;
           this.displayIndex = 0;
           this.setCaptureState(message);
           this.clipboardSupported = message.clipboard === true && !!this.native.receiveClipboard;
           this.clipboardBridge = this.control && message.clipboardBridge === true && !!this.native.clipboardSelection && !!globalThis.FlashClipboardBridge;
+          this.clipboardTextSync = this.clipboardBridge && message.clipboardTextSync === true;
           this.clipboardFiles = this.clipboardBridge && message.clipboardFiles === true && this.native.capabilities.clipboardFiles !== false;
           this.clipboardRich = this.clipboardBridge && message.clipboardRich === true;
+          this.clipboardDeferred = this.clipboardRich && message.clipboardDeferred === true &&
+            typeof this.native.onClipboardVirtualPaste === 'function';
           this.receivesAudio = message.audio === true;
+          this.hostAudioMuteAllowed = this.control && message.hostAudioMute === true;
           this.peerCanReconnect = message.reconnect === true;
           this.fileDestination = this.pairing?.type === 'connect-device' && typeof message.fileDestination === 'string'
             ? message.fileDestination.slice(0, 512) : '';
@@ -586,11 +932,14 @@
           this.powerAllowed = message.power === true && this.pairing?.type === 'connect-device';
           this.appLaunchAllowed = this.control && message.launchApps === true && this.pairing?.type === 'connect-device';
           this.screenModes = this.appLaunchAllowed && message.screenModes === true;
+          this.monitorPrivacy = this.screenModes && message.monitorPrivacy === true;
           this.notify('accepted', { control: this.control, keyboard: this.keyboard, touch: this.touch });
           return;
         }
         if (type === 'reject' && message.challenge === this.challenge) {
-          this.close(message.captureFailed === true ? '被控端未能启动屏幕共享。' : '对方没有授权共享。');
+          if (androidControlRequest && message.touchRequired === true) this.fail(touchRequired);
+          else if (message.captureFailed === true) this.fail('被控端未能启动屏幕共享。');
+          else this.close('对方没有授权共享。');
           return;
         }
         if (type === 'offer' && this.captureMode && message.route === 'direct') {
@@ -628,10 +977,12 @@
 
     async setPeerDescription(phase, type, message) {
       let sdp = directSdp(message.sdp);
+      if (this.native.platform === 'windows') sdp = windowsVideoSdp(sdp);
       phase.network = await this.native.lanPaths?.(message.interfaces);
       if (this.closed || this.phase !== phase) return;
       const candidates = [];
       const localNetwork = Boolean(phase.network && Object.keys(phase.network.matches).length);
+      phase.localNetwork = localNetwork;
       if (localNetwork) {
         let index = -1;
         sdp = sdp.split('\n').filter(line => {
@@ -646,13 +997,19 @@
       if (type === 'answer' && this.role === 'host' && phase.videoSender) {
         phase.rtpHevc = prefersHevc(sdp);
         const quality = this.videoQuality ?? FlashSession.defaultVideoQuality;
+        phase.interactiveWan = this.peerInteractiveVideo && this.control && !this.peerStartedViewOnly && !localNetwork;
         const height = quality.resolution || phase.videoSender.track.getSettings().height || 1080;
-        const start = (localNetwork ? 6500 : 2500) * Math.min(1, (height / 1080) ** 2);
-        const kbps = Math.round(Math.min(videoBitrate(quality, phase.videoSender.track) / 1000, Math.max(600, start)));
+        const start = (localNetwork ? 6500 : phase.interactiveWan ? 1450 : 2500) * Math.min(1, (height / 1080) ** 2);
+        const kbps = Math.round(Math.min(videoBitrateCeiling(phase, quality, phase.videoSender.track) / 1000, Math.max(600, start)));
         // Give the first keyframe a usable budget. Transport congestion control can still lower it.
         sdp = setVideoStartBitrate(sdp, kbps);
+        if (phase.interactiveWan || quality.resolution === 0 || quality.framerate === 0) phase.videoBitrateCap = kbps * 1000;
       }
       await phase.pc.setRemoteDescription({ type, sdp });
+      if (phase.videoBitrateCap && this.phase === phase && !this.closed) {
+        const quality = this.videoQuality ?? FlashSession.defaultVideoQuality;
+        await setVideoEncoderLimits(phase, quality, phase.videoBitrateCap, () => this.phase === phase && !this.closed).catch(() => {});
+      }
       if (localNetwork) {
         phase.delayCandidates = true;
         phase.deferredCandidates = [];
@@ -694,12 +1051,21 @@
         this.dropPeer(previous);
       }
       const phase = this.makePeer(message.epoch);
+      const decoderProbe = this.native.platform === 'android' && this.control && this.captureMode === 'video'
+        ? (androidReceiveCodecs ??= androidVideoCodecs().catch(() => undefined)) : undefined;
       await this.setPeerDescription(phase, 'offer', message);
+      const codecs = decoderProbe && await decoderProbe;
       if (this.closed || this.phase !== phase) return;
       for (const transceiver of phase.pc.getTransceivers()) {
-        if (transceiver.receiver.track.kind === 'video') preferHevc(transceiver, RTCRtpReceiver);
+        if (transceiver.receiver.track.kind !== 'video') continue;
+        if (codecs && transceiver.setCodecPreferences) {
+          try { transceiver.setCodecPreferences(codecs); continue; }
+          catch { /* Keep the usual codec order if WebView rejects the capabilities. */ }
+        }
+        preferHevc(transceiver, RTCRtpReceiver, this.native.platform !== 'windows');
       }
       const answer = await phase.pc.createAnswer();
+      if (this.native.platform === 'windows') answer.sdp = windowsVideoSdp(answer.sdp);
       phase.rtpHevc = prefersHevc(answer.sdp);
       await phase.pc.setLocalDescription(answer);
       if (this.phase !== phase || this.closed) return;
@@ -710,6 +1076,7 @@
     async offer(epoch = 1) {
       if (this.closed) return;
       const phase = this.makePeer(epoch);
+      if (this.control && this.desktopLatency) this.bindChannel(phase, phase.pc.createDataChannel('flash-input'));
       this.bindChannel(phase, phase.pc.createDataChannel('flash-control'));
       if (this.control && this.clipboardBridge) this.bindChannel(phase, phase.pc.createDataChannel('flash-clipboard'));
       if (this.control && this.peerFastPointer) {
@@ -723,19 +1090,23 @@
         this.bindChannel(phase, phase.pc.createDataChannel('flash-terminal'));
       }
       if (this.captureMode === 'frames') {
-        this.bindChannel(phase, phase.pc.createDataChannel('flash-frames', { ordered: false, maxPacketLifeTime: 450 }));
-      } else {
-        for (const track of this.stream.getTracks()) {
-          const sender = phase.pc.addTrack(track, this.stream);
-          if (track.kind === 'video') {
-            phase.videoSender = sender;
-            preferHevc(phase.pc.getTransceivers().find(transceiver => transceiver.sender === sender), RTCRtpSender);
-          }
+        this.bindChannel(phase, phase.pc.createDataChannel('flash-frames', { ordered: false, maxPacketLifeTime: 120 }));
+      }
+      for (const track of this.stream?.getTracks() ?? []) {
+        // Interactive peers can play both tracks without linking their RTP playout buffers.
+        const separateAudio = this.captureMode === 'video' && track.kind === 'audio' && this.peerInteractiveVideo &&
+          this.control && !this.peerStartedViewOnly;
+        const sender = phase.pc.addTrack(track, separateAudio ? new MediaStream([track]) : this.stream);
+        if (track.kind === 'video') {
+          phase.videoSender = sender;
+          preferHevc(phase.pc.getTransceivers().find(transceiver => transceiver.sender === sender), RTCRtpSender, this.native.platform !== 'windows');
         }
       }
-      await phase.pc.setLocalDescription(await phase.pc.createOffer());
+      const offer = await phase.pc.createOffer();
+      if (this.native.platform === 'windows') offer.sdp = windowsVideoSdp(offer.sdp);
+      await phase.pc.setLocalDescription(offer);
       if (phase.videoSender && this.phase === phase && !this.closed) {
-        try { await setVideoEncoderLimits(phase.videoSender, this.videoQuality ?? FlashSession.defaultVideoQuality); }
+        try { await setVideoEncoderLimits(phase, this.videoQuality ?? FlashSession.defaultVideoQuality); }
         catch { /* Older engines can use the desktop content hint. */ }
       }
       if (this.phase !== phase || this.closed) return;
@@ -763,7 +1134,8 @@
       this.preparePeer();
       const pc = this.preparedPeer;
       this.preparedPeer = null;
-      const phase = { pc, epoch, localCandidates: [], remoteCandidates: [], connected: false, pointerBarrier: 0, pointerSeq: 0 };
+      const phase = { pc, epoch, localCandidates: [], remoteCandidates: [], connected: false, pointerBarrier: 0, pointerSeq: 0,
+        desktopQuality: this.role === 'host' && this.desktopLatency && this.control };
       this.phase = phase;
       this.notify(epoch === 1 ? 'route' : 'interrupted', 'direct');
       phase.timer = setTimeout(() => this.routeTimeout(phase), DIRECT_TIMEOUT);
@@ -776,15 +1148,19 @@
       pc.addEventListener('connectionstatechange', () => this.connectionChanged(phase));
       pc.addEventListener('datachannel', event => this.bindChannel(phase, event.channel));
       pc.addEventListener('track', event => {
-        if (this.role === 'controller') {
-          try {
-            if ('jitterBufferTarget' in event.receiver) event.receiver.jitterBufferTarget = 0;
-            else if ('playoutDelayHint' in event.receiver) event.receiver.playoutDelayHint = 0;
-          } catch { /* Older WebViews manage their own playout buffer. */ }
-        }
-        if (this.phase === phase && this.role === 'controller' && this.captureMode === 'video' && event.track.kind === 'video') {
-          phase.rtpStream = event.streams[0] || new MediaStream([event.track]);
-          if (!phase.hevc?.active) this.notify('video', phase.rtpStream);
+        if (this.phase === phase && this.role === 'controller' && this.captureMode === 'video') {
+          if (event.track.kind === 'video') {
+            minimizeVideoBuffer(event.receiver);
+            phase.videoReceiver = event.receiver;
+            phase.playbackStats = undefined;
+          } else if (this.native.platform !== 'android') minimizeVideoBuffer(event.receiver);
+          phase.rtpStream ??= new MediaStream();
+          phase.rtpStream.addTrack(event.track);
+          if (event.track.kind === 'video' && !phase.hevc?.active) this.notify('video', phase.rtpStream);
+          if (event.track.kind === 'audio') phase.hevc?.addAudio?.(event.track);
+        } else if (this.phase === phase && this.role === 'controller' && this.captureMode === 'frames' &&
+            this.receivesAudio && event.track.kind === 'audio') {
+          this.notify('audio', new MediaStream([event.track]));
         }
       });
       return phase;
@@ -798,20 +1174,34 @@
         channel.addEventListener('message', event => this.receiveControl(phase, event.data));
         channel.addEventListener('close', () => this.connectionChanged(phase));
         this.markConnected(phase);
-      } else if (channel.label === 'flash-hevc' && this.role === 'controller' && this.canReceiveHevc) {
+      } else if ((channel.label === 'flash-hevc' || (channel.label === 'flash-hevc-live' && this.desktopLatency)) &&
+          this.role === 'controller' && this.canReceiveHevc) {
         phase.hevc?.close();
+        const direct = channel.label === 'flash-hevc-live';
         phase.hevc = FlashHevc.receive(channel, () => phase.rtpStream,
           stream => this.notify('video', stream), shown => {
             phase.hevc = null;
             if (shown && !this.closed && this.phase === phase && phase.connected && phase.rtpStream) this.notify('video', phase.rtpStream);
-          });
+          }, direct ? frame => { if (this.phase === phase && phase.connected) this.notify('native-frame', frame); } : undefined);
       } else if (channel.label === 'flash-pointer' && this.control && !phase.pointerChannel) {
         phase.pointerChannel = channel;
-        if (this.role === 'host') channel.addEventListener('message', event => this.receiveControl(phase, event.data, true));
+        if (this.role === 'host') channel.addEventListener('message', event => this.receiveInputPacket(phase, event.data, true));
+      } else if (channel.label === 'flash-input' && this.control && this.desktopLatency && !phase.inputChannel) {
+        phase.inputChannel = channel;
+        if (this.role === 'host') {
+          channel.addEventListener('message', event => this.receiveInputPacket(phase, event.data));
+          channel.addEventListener('close', () => { if (this.phase === phase) this.resetInput(); });
+        } else channel.addEventListener('close', () => {
+          if (this.phase !== phase || phase.inputLane !== channel || !phase.connected) return;
+          this.clearMoves(phase);
+          phase.inputLane = phase.controlChannel;
+          this.sendInput({ action: 'reset' });
+        });
       } else if (channel.label === 'flash-clipboard' && this.clipboardBridge && this.control && !phase.clipboard) {
         const bridge = phase.clipboard = new FlashClipboardBridge({
-          channel, role: this.role, native: this.native, rich: this.clipboardRich,
-          active: () => this.phase === phase && phase.connected && !this.closed,
+          channel, role: this.role, native: this.native, rich: this.clipboardRich, deferred: this.clipboardDeferred,
+          active: () => this.phase === phase && phase.connected && !this.closed &&
+            (this.role !== 'host' || !this.peerStartedViewOnly),
           fileAllowed: () => this.role === 'host'
             ? this.peerSupportsClipboardFiles && !!this.fileSharingAllowed?.() : this.clipboardFiles,
           send: message => {
@@ -822,10 +1212,20 @@
           notify: message => this.notify('clipboard-notice', message),
         });
         bridge.setEnabled(this.role === 'controller' ? !(this.clipboardViewOnly ?? this.startViewOnly) : phase.clipboardEnabled === true);
+        if (this.role === 'controller' && this.clipboardTextSync) {
+          const flush = () => {
+            if (this.phase === phase && phase.pendingClipboardText && bridge.syncText(phase.pendingClipboardText))
+              phase.pendingClipboardText = undefined;
+          };
+          channel.addEventListener('open', flush);
+          flush();
+        }
       } else if (channel.label === 'flash-frames' && !phase.frameChannel && this.captureMode === 'frames') {
         phase.frameChannel = channel;
         channel.binaryType = 'arraybuffer';
+        channel.bufferedAmountLowThreshold = FRAME_CHUNK;
         channel.addEventListener('open', () => this.sendFrame());
+        channel.addEventListener('bufferedamountlow', () => this.sendFrame());
         channel.addEventListener('message', event => this.receiveFrame(phase, event.data));
       } else if (channel.label === 'flash-files' && !phase.files && globalThis.FlashFileTransfer &&
           typeof this.native.saveFile === 'function') {
@@ -866,50 +1266,262 @@
         void this.reportVirtualDesktops(phase);
         phase.desktopTimer ??= setInterval(() => void this.reportVirtualDesktops(phase), 1500);
       }
+      if (this.role === 'host' && phase.videoSender) {
+        this.captureRefreshTrack = phase.videoSender.track;
+        phase.videoBudgetTimer ??= setInterval(() => {
+          if (phase.videoBudgetSample) return;
+          phase.videoBudgetSample = this.sampleVideoBudget(phase).catch(() => {}).finally(() => {
+            phase.videoBudgetSample = null;
+          });
+        }, 500);
+      }
+      if (this.role === 'controller' && this.native.platform === 'android' && this.control && this.viewerOptions) {
+        phase.playbackTimer ??= setInterval(() => void this.sampleAndroidPlayback(phase), 550);
+      }
       if (this.peerHevc) void this.startHevc(phase);
       this.notify('connected', 'direct');
       this.setClipboardViewing(this.clipboardViewOnly ?? !!this.startViewOnly);
       this.sendFrame();
     }
 
+    reportVideoPlayback(phase, inbound) {
+      if ((!this.viewerOptions && !this.desktopLatency) || !this.control || this.clipboardViewOnly || this.role !== 'controller' ||
+          this.phase !== phase || !phase.connected || phase.controlChannel?.readyState !== 'open') return;
+      const previous = phase.playbackStats;
+      if (this.native?.platform === 'android' && !phase.hevc?.active && inbound && previous?.id === inbound.id &&
+          inbound.timestamp >= previous.timestamp && inbound.timestamp - previous.timestamp < 500) return;
+      phase.playbackStats = phase.hevc?.active ? undefined : inbound;
+      if (!phase.playbackStats || !previous || inbound.id !== previous.id) return;
+      const interval = inbound.timestamp - previous.timestamp;
+      if (!(interval >= 500 && interval <= 2500)) return;
+      const bufferMs = averageVideoDelay(inbound, previous, 'jitterBufferDelay', 'jitterBufferEmittedCount');
+      const decodeMs = averageVideoDelay(inbound, previous, 'totalDecodeTime', 'framesDecoded');
+      if (bufferMs === undefined && decodeMs === undefined) return;
+      const fps = (inbound.framesDecoded - previous.framesDecoded) * 1000 / interval;
+      if (phase.controlChannel.bufferedAmount > 4096) return;
+      try { phase.controlChannel.send(JSON.stringify({ type: 'video-playback', bufferMs, decodeMs })); }
+      catch { /* The session has ended. */ }
+      return { bufferMs, decodeMs, fps };
+    }
+
+    async sampleAndroidPlayback(phase) {
+      const receiver = phase.videoReceiver;
+      if (!phase.connected || !receiver?.getStats || phase.playbackReading) return;
+      phase.playbackReading = true;
+      try {
+        const report = await receiver.getStats();
+        if (this.phase !== phase || !phase.connected || receiver !== phase.videoReceiver) return;
+        const inbound = [...report.values()].find(row => row.type === 'inbound-rtp' && row.kind === 'video');
+        const playback = this.reportVideoPlayback(phase, inbound);
+        if (playback) this.adjustAndroidDecodeResolution(phase, inbound, playback);
+      } catch { /* The receiver may close during a sample. */ }
+      finally { phase.playbackReading = false; }
+    }
+
+    adjustAndroidDecodeResolution(phase, inbound, { fps, decodeMs, bufferMs }) {
+      const state = phase.androidDecode;
+      const now = performance.now();
+      if (!state || now < state.nextChange || this.superActive || this.displayPending) return;
+      if (now - state.lastSample > 1500) state.slow = state.clear = 0;
+      state.lastSample = now;
+      const framePixels = inbound.frameWidth * inbound.frameHeight;
+      const decodeBudget = Math.max(15, 800 / Math.max(fps, state.quality.framerate || 30));
+      const slow = fps >= 20 && decodeMs >= decodeBudget && framePixels > 1280 * 720;
+      state.slow = slow ? state.slow + 1 : 0;
+      state.clear = fps >= 20 && decodeMs <= decodeBudget / 2 && bufferMs < 45 ? state.clear + 1 : 0;
+      const cap = state.slow >= 4 ? (framePixels > 1920 * 1080 && state.cap === 0 ? 1080 : 720) :
+        state.cap && state.clear >= 20 ? 0 : state.cap;
+      if (cap === state.cap) return;
+      phase.controlChannel.send(JSON.stringify({ type: 'video-quality', ...state.quality, resolution: cap }));
+      state.cap = cap;
+      state.slow = state.clear = 0;
+      state.nextChange = now + (cap ? 5000 : 10000);
+    }
+
+    async sampleVideoBudget(phase) {
+      const quality = this.videoQuality ?? FlashSession.defaultVideoQuality;
+      const track = phase.videoSender?.track;
+      const desktop = phase.desktopQuality;
+      const automaticResolution = quality.resolution === 0;
+      const automaticFps = quality.framerate === 0;
+      const automaticPicture = automaticResolution || automaticFps;
+      const current = () => !this.closed && this.phase === phase && phase.connected && !phase.hevc &&
+        !phase.adjustingQuality && !phase.switchingDisplay && !phase.screenBusy &&
+        (!quality.bitrate || phase.interactiveWan || automaticPicture || (this.desktopLatency && !this.peerStartedViewOnly)) &&
+        phase.videoSender?.track === track && quality === (this.videoQuality ?? FlashSession.defaultVideoQuality);
+      if (!track || !current()) return;
+      const report = await phase.videoSender.getStats();
+      if (!current()) return;
+      const outbound = [...report.values()].find(item => item.type === 'outbound-rtp' && item.kind === 'video');
+      const previous = phase.videoSendStats;
+      phase.videoSendStats = outbound;
+      if (!outbound || previous?.id !== outbound.id) {
+        phase.slowEncoderSamples = 0;
+        return;
+      }
+      const packets = outbound.packetsSent - previous.packetsSent;
+      if (packets < (desktop ? 1 : 10)) {
+        phase.slowEncoderSamples = 0;
+        return;
+      }
+      const packetDelay = (outbound.totalPacketSendDelay - previous.totalPacketSendDelay) / packets;
+      if (!Number.isFinite(packetDelay) || packetDelay < 0) return;
+      const sendDelay = desktop && packets < 10 ? 0 : packetDelay;
+      const transport = report.get(outbound.transportId);
+      const pair = report.get(transport?.selectedCandidatePairId);
+      const slowPath = pair?.currentRoundTripTime >= 0.075;
+      const ceiling = videoBitrateCeiling(phase, quality, track);
+      const cap = Math.min(ceiling, phase.videoBitrateCap ?? ceiling);
+      const interval = outbound.timestamp - previous.timestamp;
+      const sendRate = (outbound.bytesSent - previous.bytesSent) * 8000 / interval;
+      const busy = packets >= 10 && (!Number.isFinite(sendRate) || sendRate >= Math.min(cap * 0.65, 750000));
+      const interactive = phase.interactiveWan && !this.peerStartedViewOnly;
+      const windowsWan = interactive && this.native?.platform === 'windows' && this.control;
+      const available = pair?.availableOutgoingBitrate;
+      const hasEstimate = Number.isFinite(available) && available > 0;
+      const playback = phase.viewerPlayback;
+      phase.viewerPlayback = undefined;
+      const freshPlayback = playback && performance.now() - playback.time <= 2000;
+      const requestedRate = quality.framerate || phase.videoFrameRate || defaultCaptureRate;
+      const currentRate = phase.interactiveWan ? Math.min(defaultCaptureRate, requestedRate) : requestedRate;
+      const decodePressure = freshPlayback && playback.decodeMs >= 900 / currentRate;
+      const encodeMs = averageVideoDelay(outbound, previous, 'totalEncodeTime', 'framesEncoded');
+      const encoderSlow = encodeMs >= 900 / currentRate;
+      // A cold encoder or a keyframe can dominate one interval even with an empty packet queue.
+      if (windowsWan) {
+        phase.slowEncoderSamples = encoderSlow && interval >= 250 && interval <= 1500
+          ? Math.min(2, (phase.slowEncoderSamples ?? 0) + 1) : 0;
+      }
+      const encodePressure = encoderSlow && (!windowsWan || phase.slowEncoderSamples >= 2);
+      const processingPressure = decodePressure || encodePressure;
+      const bitratePressure = decodePressure || !windowsWan && encodePressure;
+      const warning = desktop ? 65 : 45;
+      const playbackPressure = freshPlayback &&
+        (desktop ? playback.bufferMs >= 140 || busy && playback.bufferMs >= warning && phase.bufferWarning
+          : playback.bufferMs >= 65 || playback.bufferMs >= warning && phase.bufferWarning);
+      if (freshPlayback) phase.bufferWarning = playback.bufferMs >= warning;
+      if (playbackPressure || processingPressure) phase.playbackPressureTime = performance.now();
+      const playbackRecovering = phase.playbackPressureTime !== undefined && performance.now() - phase.playbackPressureTime < 3000;
+      let next = cap;
+      const queueWarning = interactive ? 0.009 : slowPath ? 0.012 : 0.018;
+      const queueLimit = interactive ? 0.014 : slowPath ? 0.018 : 0.028;
+      phase.queuedVideoSamples = sendDelay >= queueWarning ? (phase.queuedVideoSamples ?? 0) + 1 : 0;
+      // The estimate is frequently below the configured cap when a static desktop barely sends packets.
+      const belowBudget = hasEstimate && available < cap * 0.9 && (!desktop || busy);
+      const shouldReduceBitrate = playbackPressure || bitratePressure || sendDelay >= queueLimit || phase.queuedVideoSamples >= 2 ||
+        ((interactive || automaticPicture) && belowBudget);
+      if (shouldReduceBitrate) {
+        const headroom = hasEstimate ? available * (interactive ? 0.72 : 0.85) : cap;
+        const minimum = desktop ? (interactive ? 720000 : 1350000) : automaticPicture ? 200000 : 500000;
+        const backoff = freshPlayback && playback.bufferMs >= 120 ? 0.65 : 0.8;
+        next = Math.max(Math.min(ceiling, minimum), Math.min(cap * backoff, headroom));
+        phase.quietVideoSamples = 0;
+        phase.queuedVideoSamples = 0;
+      } else {
+        // Probe a WAN link while it is carrying video. Idle estimates can be stale or very low.
+        phase.quietVideoSamples = (!windowsWan || busy && !encoderSlow) && !playbackRecovering && sendDelay < (interactive ? 0.007 : 0.012)
+          ? (phase.quietVideoSamples ?? 0) + 1 : 0;
+        if (phase.quietVideoSamples >= (windowsWan || !desktop && interactive ? 4 : 3)) {
+          const headroom = (interactive || automaticPicture) && hasEstimate ? Math.max(cap * 1.06, available * 0.9) : ceiling;
+          let probe;
+          if (windowsWan) {
+            probe = hasEstimate ? Math.min(cap * 1.18, Math.max(cap, available * 0.9)) : cap * 1.08;
+          } else {
+            probe = desktop ? Math.max(cap * 1.22, cap + 220000) : Math.min(cap * 1.2, headroom);
+          }
+          next = Math.min(ceiling, probe);
+          phase.quietVideoSamples = 0;
+        }
+      }
+      next = Math.round(next);
+      const oldResolution = phase.videoResolution ?? defaultCaptureResolution;
+      let resolution = oldResolution;
+      if (automaticResolution) {
+        const limit = automaticResolutionLimit(track);
+        const targetFps = Math.min(defaultCaptureRate, quality.framerate || defaultCaptureRate);
+        const budget = hasEstimate && busy ? Math.min(next, available * 0.9) : next;
+        const recommended = automaticResolutions.find(size => size <= limit &&
+          budget >= videoBitsPerFrame(track, size) * targetFps) ?? 720;
+        phase.resolutionRecoverySamples = recommended > oldResolution && !playbackRecovering && sendDelay < queueWarning
+          ? (phase.resolutionRecoverySamples ?? 0) + 1 : 0;
+        if (recommended < oldResolution || phase.resolutionRecoverySamples >= 6) resolution = recommended;
+      }
+      const oldRate = phase.videoFrameRate ?? defaultCaptureRate;
+      const encodedFrames = outbound.framesEncoded - previous.framesEncoded;
+      const canUseFrameCost = automaticFps && this.native?.platform === 'windows' && this.control && !this.peerStartedViewOnly &&
+        !processingPressure && (!windowsWan || !encoderSlow) && !playbackRecovering && !phase.bufferWarning && sendDelay < queueWarning &&
+        resolution === oldResolution && encodedFrames >= 5 && interval > 0 && interval <= 2000;
+      const observedBitsPerFrame = canUseFrameCost ? (outbound.bytesSent - previous.bytesSent) * 8 / encodedFrames : undefined;
+      const rateBudget = hasEstimate && busy ? Math.min(next, available * 0.9) : next;
+      let rate = automaticFps ? automaticFrameRate(track, canUseFrameCost ? rateBudget : next,
+        automaticResolution ? resolution : quality.resolution || defaultCaptureResolution, observedBitsPerFrame) : defaultCaptureRate;
+      if (windowsWan && automaticFps && !processingPressure && !shouldReduceBitrate && !playbackRecovering &&
+          !phase.bufferWarning && sendDelay < queueWarning) {
+        // After a quiet recovery window, probe a higher cadence without increasing the bitrate cap.
+        rate = Math.max(rate, encoderSlow || !busy ? Math.max(30, oldRate) : 30);
+      }
+      if (automaticFps && processingPressure) rate = Math.min(rate, oldRate > 30 ? 30 : 15);
+      phase.frameRecoverySamples = !playbackRecovering && rate > oldRate && sendDelay < queueWarning ? (phase.frameRecoverySamples ?? 0) + 1 : 0;
+      if (rate > oldRate && phase.frameRecoverySamples < 6) rate = oldRate;
+      if ((next !== cap || resolution !== oldResolution || rate !== oldRate) &&
+          await setVideoEncoderLimits(phase, quality, next, current, rate) && current()) {
+        phase.videoBitrateCap = next;
+        phase.videoResolution = resolution;
+        phase.videoFrameRate = rate;
+      }
+    }
+
     async startHevc(phase) {
       try {
         await phase.shareReady;
-        if (!this.peerHevc || (phase.rtpHevc && !phase.hevcRtpFailed) || !phase.connected || this.phase !== phase ||
+        const quality = this.videoQuality || FlashSession.defaultVideoQuality;
+        const desktopDirect = phase.desktopQuality && phase.localNetwork && !this.peerStartedViewOnly &&
+          phase.hevcRtpFailed && !phase.desktopHevcFailed && quality.resolution > 0 && quality.resolution <= defaultCaptureResolution;
+        if (!this.peerHevc || (!desktopDirect && phase.rtpHevc && !phase.hevcRtpFailed) || !phase.connected || this.phase !== phase ||
             this.closed || phase.hevc || phase.adjustingQuality || phase.switchingDisplay || !phase.videoSender?.track) return;
         const sender = phase.videoSender;
-        const quality = this.videoQuality || FlashSession.defaultVideoQuality;
+        // Keep the paced RTP path first. Native HEVC is a recovery route for desktop peers.
+        if (!desktopDirect && (quality.resolution === 0 || quality.framerate === 0 || (this.peerAutomaticQuality && !quality.bitrate))) return;
+        const ceiling = videoBitrateCeiling(phase, quality, sender.track);
+        const bitrate = desktopDirect && !quality.bitrate ? Math.min(ceiling, 5000000) : phase.interactiveWan
+          ? Math.min(ceiling, Math.max(850000, Math.min(2600000, Math.round(ceiling * 0.55))))
+          : ceiling;
         const setActive = active => {
-          phase.hevcSwitch = (phase.hevcSwitch || Promise.resolve()).catch(() => {}).then(() => {
-            if (this.closed || this.phase !== phase || phase.pc.signalingState === 'closed' || (!active && !phase.connected)) return;
-            const params = sender.getParameters();
-            if (!params.encodings.length || params.encodings[0].active === active) return;
+          phase.hevcSwitch = updateVideoSender(phase, params => {
+            if (this.closed || this.phase !== phase || (!active && !phase.connected) || params.encodings[0].active === active)
+              return false;
             params.encodings[0].active = active;
-            return sender.setParameters(params);
           });
           return phase.hevcSwitch;
         };
-        const channel = phase.pc.createDataChannel('flash-hevc');
-        phase.hevc = FlashHevc.send(channel, this.native, sender.track, quality, videoBitrate(quality, sender.track),
+        const live = desktopDirect && this.peerDesktopDirectPaint;
+        const channel = phase.pc.createDataChannel(live ? 'flash-hevc-live' : 'flash-hevc');
+        const fps = quality.framerate || defaultCaptureRate;
+        const encodeQuality = { framerate: phase.interactiveWan ? Math.min(defaultCaptureRate, fps) : fps };
+        phase.desktopNativeHevc = desktopDirect;
+        phase.hevc = FlashHevc.send(channel, this.native, sender.track, encodeQuality, bitrate,
           () => setActive(false), () => {
             phase.hevc = null;
-            void setActive(true).catch(() => {
+            phase.desktopNativeHevc = false;
+            if (desktopDirect && phase.connected && !phase.adjustingQuality && !phase.switchingDisplay) phase.desktopHevcFailed = true;
+            void setActive(true).then(applied => {
+              if (applied && !this.closed && this.phase === phase) this.captureRefreshTrack = sender.track;
+            }).catch(() => {
               if (phase.connected && this.phase === phase && !this.closed) this.routeTimeout(phase);
             });
-          });
+          }, live);
       } catch (error) { console.warn('HEVC 通道未启动', error.message); }
     }
 
     async recoverHevcRtp(phase) {
       phase.hevcRtpFailed = true;
       try {
-        const sender = phase.videoSender;
-        const params = sender.getParameters();
-        const codec = params.codecs.find(codec => codec.mimeType === 'video/VP8') ||
-          params.codecs.find(codec => /^video\/(?:H264|VP9|AV1)$/i.test(codec.mimeType));
-        if (!codec || !params.encodings[0]) throw Error('没有可用的兼容视频编码');
-        params.encodings[0].codec = codec;
-        await sender.setParameters(params);
+        await updateVideoSender(phase, params => {
+          const preferred = this.native.platform === 'windows' ? ['h264', 'av1'] : ['vp8', 'h264', 'vp9', 'av1'];
+          const codec = preferred.map(name => params.codecs.find(item => item.mimeType.toLowerCase() === 'video/' + name)).find(Boolean);
+          if (!codec) throw Error('没有可用的兼容视频编码');
+          params.encodings[0].codec = codec;
+        });
       } catch (error) {
         console.warn('HEVC 视频轨回退失败', error.message);
         if (this.phase === phase && phase.connected && this.native.compatibilityFrame) {
@@ -921,9 +1533,57 @@
 
     setClipboardViewing(viewOnly) {
       this.clipboardViewOnly = viewOnly;
+      if (viewOnly && this.phase) this.phase.pendingClipboardText = undefined;
       if (this.role === 'controller') this.phase?.clipboard?.setEnabled(!viewOnly);
-      if (this.role === 'controller' && this.control && this.clipboardSupported && this.phase?.controlChannel?.readyState === 'open')
-        this.phase.controlChannel.send(JSON.stringify({ type: 'clipboard-watch', enabled: !viewOnly }));
+      if (this.role === 'controller' && this.control && this.phase?.controlChannel?.readyState === 'open') {
+        try {
+          this.phase.controlChannel.send(JSON.stringify({ type: 'viewer-mode', viewOnly }));
+          if (this.clipboardSupported) this.phase.controlChannel.send(JSON.stringify({ type: 'clipboard-watch', enabled: !viewOnly }));
+          if (!viewOnly) this.requestHostAudioMute();
+        } catch { /* The connection is closing. */ }
+      }
+    }
+
+    syncClipboardText(text) {
+      const phase = this.phase;
+      if (this.role !== 'controller' || !this.clipboardTextSync || this.clipboardViewOnly || !phase?.connected ||
+          typeof text !== 'string' || !text || text.length > 8192 || text.includes('\0')) return;
+      phase.pendingClipboardText = phase.clipboard?.syncText(text) ? undefined : text;
+    }
+
+    requestHostAudioMute(muted) {
+      const phase = this.phase;
+      const channel = phase?.controlChannel;
+      if (!this.hostAudioMuteAllowed || this.clipboardViewOnly || this.role !== 'controller' ||
+          !phase?.connected || channel?.readyState !== 'open' || phase.audioMuteRequest) return false;
+      const id = phase.audioMuteId = (phase.audioMuteId ?? 0) + 1;
+      const changing = typeof muted === 'boolean';
+      try { channel.send(JSON.stringify({ type: 'audio-output-mute', id, muted })); }
+      catch { return false; }
+      const timer = setTimeout(() => {
+        phase.audioMuteRequest = null;
+        if (this.phase === phase) this.notify('audio-output-mute', { failed: changing });
+      }, 3500);
+      phase.audioMuteRequest = { id, changing, timer };
+      this.notify('audio-output-mute', {});
+      return true;
+    }
+
+    async handleHostAudioMute(phase, { id, muted }) {
+      if (this.role !== 'host' || !this.control || !this.native.hostAudioMute || this.peerStartedViewOnly ||
+          !Number.isSafeInteger(id) || id < 1 || (muted !== undefined && typeof muted !== 'boolean')) return;
+      if (phase.audioMuteBusy) return;
+      phase.audioMuteBusy = true;
+      let state;
+      try {
+        await phase.shareReady;
+        if (this.phase !== phase || !phase.connected || this.peerStartedViewOnly) return;
+        state = await this.native.hostAudioMute(muted);
+      } catch { /* The selected audio output may have been disconnected. */ }
+      finally { phase.audioMuteBusy = false; }
+      if (this.phase !== phase || !phase.connected || phase.controlChannel?.readyState !== 'open') return;
+      try { phase.controlChannel.send(JSON.stringify({ type: 'audio-output-mute-result', id, muted: state })); }
+      catch { /* The connection is closing. */ }
     }
 
     watchClipboard(phase, enabled) {
@@ -956,6 +1616,12 @@
       }
       if (phase.connected) {
         phase.connected = false;
+        if (this.role === 'host' && this.screenAnnotations) this.native.paintScreenAnnotation('clear');
+        phase.videoSendStats = undefined;
+        phase.playbackStats = phase.viewerPlayback = phase.playbackPressureTime = undefined;
+        phase.bufferWarning = false;
+        phase.queuedVideoSamples = phase.quietVideoSamples = 0;
+        phase.resolutionRecoverySamples = phase.frameRecoverySamples = 0;
         this.routeDeadline ||= Date.now() + 60000;
         this.clearMoves(phase);
         this.resetInput();
@@ -996,12 +1662,15 @@
     sendInput(input) {
       const phase = this.phase;
       if (this.closed || this.role !== 'controller' || !this.control || !this.phase?.connected || this.displayPending || phase.desktopPending) return;
-      const channel = this.phase.controlChannel;
+      // Keep button and key transitions ordered on the same stream for the life of the connection.
+      const channel = phase.inputLane ??= phase.inputChannel?.readyState === 'open' ? phase.inputChannel : phase.controlChannel;
       if (channel?.readyState !== 'open') return;
       if (input.action === 'move') {
+        if (this.captureMode === 'frames' && !phase.controllerMouseButtons) return;
         phase.latestMove = input;
         const elapsed = performance.now() - (phase.moveTime ?? -Infinity);
-        if (elapsed >= 8) this.flushMove(phase);
+        const startsDrag = this.desktopLatency && phase.controllerMouseButtons && !phase.dragMovementSent;
+        if (startsDrag || elapsed >= 8) this.flushMove(phase);
         else if (!phase.moveTimer) phase.moveTimer = setTimeout(() => this.flushMove(phase), 8 - elapsed);
         return;
       }
@@ -1015,6 +1684,8 @@
       if (channel.bufferedAmount > 65536) {
         if (!phase.inputCongested) {
           this.clearMoves(phase);
+          phase.controllerMouseButtons = 0;
+          phase.dragMovementSent = false;
           try { channel.send(JSON.stringify({ action: 'reset', barrier: ++phase.pointerBarrier })); } catch { /* Closing. */ }
         }
         phase.inputCongested = true;
@@ -1023,9 +1694,16 @@
       phase.inputCongested = false;
       // A button, scroll, or reset carries its own position or cancels pending movement.
       if (pointerBarriers.has(input.action)) {
+        if ((this.desktopLatency || this.captureMode === 'frames') && input.action === 'up' && phase.controllerMouseButtons)
+          this.flushMove(phase, true);
         this.clearMoves(phase);
+        phase.moveTime = undefined;
         input = { ...input, barrier: ++phase.pointerBarrier };
       }
+      if (input.action === 'down') phase.controllerMouseButtons = (phase.controllerMouseButtons ?? 0) | (1 << input.button);
+      if (input.action === 'up') phase.controllerMouseButtons = (phase.controllerMouseButtons ?? 0) & ~(1 << input.button);
+      if (input.action === 'reset') phase.controllerMouseButtons = 0;
+      if (!phase.controllerMouseButtons) phase.dragMovementSent = false;
       try { channel.send(JSON.stringify(input)); } catch { /* Connection is closing. */ }
     }
 
@@ -1036,25 +1714,36 @@
       phase.latestMove = null;
     }
 
-    flushMove(phase) {
+    flushMove(phase, beforeRelease = false) {
       clearTimeout(phase.moveTimer);
       phase.moveTimer = null;
       const input = phase.latestMove;
       if (!input || this.closed || this.phase !== phase || !phase.connected || this.displayPending) return;
       phase.latestMove = null;
       phase.moveTime = performance.now();
-      const fast = phase.pointerChannel?.readyState === 'open';
-      const channel = fast ? phase.pointerChannel : phase.controlChannel;
+      const reliable = phase.inputLane ?? phase.controlChannel;
+      const fast = this.captureMode !== 'frames' && phase.pointerChannel?.readyState === 'open';
+      const channel = fast ? phase.pointerChannel : reliable;
       const packet = JSON.stringify({ ...input, seq: ++phase.pointerSeq, barrier: phase.pointerBarrier });
+      const startsDrag = this.desktopLatency && phase.controllerMouseButtons && !phase.dragMovementSent;
       try {
         if (channel.readyState === 'open' && channel.bufferedAmount < 4096) channel.send(packet);
         else if (!fast) return;
+        // Keep drag transitions ahead of the release even if the fast packet arrives late.
+        if (startsDrag || beforeRelease) {
+          if (fast && reliable.readyState === 'open' && reliable.bufferedAmount < 4096) reliable.send(packet);
+          else if (fast) return;
+          phase.dragMovementSent = true;
+          clearTimeout(phase.settleTimer);
+          return;
+        }
       } catch { return; }
       if (fast) {
         clearTimeout(phase.settleTimer);
         phase.settleTimer = setTimeout(() => {
-          if (this.phase === phase && phase.connected && !this.displayPending && phase.controlChannel.readyState === 'open') {
-            try { phase.controlChannel.send(packet); } catch { /* Session ended. */ }
+          if (this.phase === phase && phase.connected && !this.displayPending &&
+              reliable.readyState === 'open' && reliable.bufferedAmount < 4096) {
+            try { reliable.send(packet); } catch { /* Session ended. */ }
           }
         }, 48);
       }
@@ -1064,8 +1753,32 @@
       const channel = this.phase?.controlChannel;
       if (this.closed || this.role !== 'controller' || !this.viewerOptions || !this.phase?.connected ||
           channel?.readyState !== 'open') return false;
-      try { channel.send(JSON.stringify({ type: 'video-quality', bitrate, framerate, resolution })); return true; }
+      if (!this.automaticQualityOptions) {
+        if (framerate === 0) framerate = defaultCaptureRate;
+        if (resolution === 0) resolution = defaultCaptureResolution;
+      }
+      const quality = { bitrate, framerate, resolution };
+      try {
+        channel.send(JSON.stringify({ type: 'video-quality', ...quality }));
+        if (this.native?.platform === 'android') {
+          this.phase.androidDecode = resolution === 0 ? { quality, cap: 0, slow: 0, clear: 0, nextChange: performance.now() + 3000 } : undefined;
+        }
+        return quality;
+      }
       catch { return false; }
+    }
+
+    sendScreenAnnotation(action, points) {
+      const phase = this.phase;
+      const channel = phase?.controlChannel;
+      if (this.closed || this.role !== 'controller' || !this.control || !this.screenAnnotations ||
+          !phase?.connected || channel?.readyState !== 'open') return false;
+      if (action !== 'clear' && (this.clipboardViewOnly || this.displayPending || phase.desktopPending ||
+          this.privacyEnabled || this.monitorsOff || channel.bufferedAmount >= 16384)) return false;
+      try {
+        channel.send(JSON.stringify({ type: 'screen-annotation', action, display: this.displayIndex, points }));
+        return true;
+      } catch { return false; }
     }
 
     requestVirtualDesktop(action, index) {
@@ -1084,7 +1797,7 @@
       phase.desktopTimeout = setTimeout(() => {
         phase.desktopPending = false;
         this.notify('virtual-desktop', { ok: false, action });
-      }, action === 'close' ? 12000 : 8000);
+      }, action === 'new' ? 55000 : action === 'close' ? 35000 : 8000);
       phase.desktopOperation = action;
       return true;
     }
@@ -1125,12 +1838,13 @@
 
     async applyScreenMode(phase, mode) {
       if (!this.appLaunchAllowed || !this.native.screenMode ||
-          !['virtual', 'virtual-off', 'super', 'super-off', 'privacy', 'privacy-off', 'normal'].includes(mode)) return;
+          !['virtual', 'virtual-off', 'super', 'super-off', 'privacy', 'privacy-off', 'normal', 'monitors-off', 'monitors-on'].includes(mode)) return;
       const sendResult = result => {
         if (this.phase !== phase || this.closed || phase.controlChannel?.readyState !== 'open') return;
         try {
           phase.controlChannel.send(JSON.stringify({ type: 'screen-mode-result', mode, index: this.displayIndex,
-            ok: result.ok === true, error: result.error, virtualActive: this.virtualActive === true, superActive: this.superActive === true }));
+            ok: result.ok === true, error: result.error, virtualActive: this.virtualActive === true,
+            superActive: this.superActive === true, monitorsOff: this.monitorsOff === true }));
         } catch { /* The session has ended. */ }
       };
       if (phase.screenBusy || phase.switchingDisplay || phase.adjustingQuality) {
@@ -1143,6 +1857,7 @@
         if (this.phase !== phase || this.closed) return null;
         if (typeof result.virtualActive === 'boolean') this.virtualActive = result.virtualActive;
         if (typeof result.superActive === 'boolean') this.superActive = result.superActive;
+        if (typeof result.monitorsOff === 'boolean') this.monitorsOff = result.monitorsOff;
         if (Number.isInteger(result.count) && result.count >= 1 && result.count <= 16 && result.count !== this.displayCount) {
           this.displayCount = result.count;
           phase.controlChannel.send(JSON.stringify({ type: 'display-count', displays: result.count }));
@@ -1157,6 +1872,7 @@
       };
       let result = { ok: false };
       try {
+        const createdForPrivacy = mode === 'monitors-off' && !this.virtualActive;
         result = await callMode(mode);
         if (!result?.ok) return;
         const restoreQuality = this.superActive ? null : this.qualityBeforeSuper;
@@ -1172,6 +1888,20 @@
           this.qualityBeforeSuper = null;
         }
         if (mode === 'virtual-off') result = await callMode('virtual-off-commit');
+        if (mode === 'monitors-off') {
+          result = await callMode('monitors-off-active');
+          if (!result?.ok) return;
+          this.removePrivacyMonitor = createdForPrivacy || this.removePrivacyMonitor;
+          if (!await captureTarget(result.index, true)) {
+            const restored = await callMode('monitors-on');
+            if (restored?.ok) await captureTarget(restored.index, true);
+            result = { ok: false, error: '无法采集隐私显示器。' };
+          }
+        }
+        if (mode === 'monitors-on' && this.removePrivacyMonitor) {
+          result = await callMode('virtual-off-commit');
+          if (result?.ok) this.removePrivacyMonitor = false;
+        }
         if (mode === 'super') {
           result = await callMode('super-active');
           if (!result?.ok) return;
@@ -1288,7 +2018,7 @@
             replacement = await this.captureVideo(sourceId);
             if (this.closed || this.phase !== phase) return;
             const track = replacement.getVideoTracks()[0];
-            track.contentHint = 'detail';
+            track.contentHint = this.control && !this.peerStartedViewOnly ? 'motion' : 'detail';
             await sender.replaceTrack(track);
             swapped = true;
             await this.native.finishDisplay(true);
@@ -1336,8 +2066,8 @@
 
     async updateVideoQuality(phase, message, duringScreenMode = false) {
       const { bitrate, framerate, resolution } = message;
-      if (![0, 8, 14, 30].includes(bitrate) || ![15, 30, 60, 90, 120, 144].includes(framerate) ||
-          resolution !== undefined && !resolutionWidths.has(resolution)) return;
+      if (![0, 8, 14, 30].includes(bitrate) || ![0, 15, 30, 60, 90, 120, 144].includes(framerate) ||
+          (resolution !== undefined && resolution !== 0 && !resolutionWidths.has(resolution))) return;
       if (phase.adjustingQuality || phase.switchingDisplay || (phase.screenBusy && !duringScreenMode)) { phase.pendingQuality = message; return; }
       const sender = phase.pc.getSenders().find(item => item.track?.kind === 'video');
       if (!sender) return;
@@ -1346,8 +2076,18 @@
       try {
         phase.hevc?.close();
         await phase.hevcSwitch;
-        await setVideoEncoderLimits(sender, message);
+        const currentQuality = this.videoQuality ?? FlashSession.defaultVideoQuality;
+        const adaptivePicture = resolution === 0 || framerate === 0;
+        const cap = phase.interactiveWan || adaptivePicture ? phase.videoBitrateCap : undefined;
+        const rate = framerate === 0 && currentQuality.framerate === 0 ? phase.videoFrameRate ?? defaultCaptureRate : defaultCaptureRate;
+        if (!await setVideoEncoderLimits(phase, message, cap, () => true, rate)) return;
         this.videoQuality = { bitrate, resolution, framerate };
+        phase.videoBitrateCap = cap;
+        if (resolution !== currentQuality.resolution) phase.videoResolution = undefined;
+        phase.videoFrameRate = rate;
+        phase.videoSendStats = undefined;
+        phase.queuedVideoSamples = phase.quietVideoSamples = 0;
+        phase.resolutionRecoverySamples = phase.frameRecoverySamples = 0;
         ok = true;
       } catch { /* The capture or encoder may reject the requested limits. */ }
       finally {
@@ -1363,11 +2103,22 @@
       }
     }
 
-    receiveControl(phase, data, pointerOnly = false) {
+    receiveControl(phase, data) {
       if (this.phase !== phase || !phase.connected || typeof data !== 'string' || data.length > 50000) return;
       let message;
       try { message = JSON.parse(data); } catch { return; }
-      if (!pointerOnly && message?.type === 'route-query' && phase.network) {
+      if (message?.type === 'screen-annotation') {
+        if (data.length > 1600 || this.role !== 'host' || !this.control || !this.screenAnnotations ||
+            message.display !== this.displayIndex) return;
+        const { action, points } = message;
+        if (action === 'clear') this.native.paintScreenAnnotation('clear');
+        else if ((action === 'start' || action === 'append') && !this.peerStartedViewOnly &&
+            !phase.desktopAction && !phase.screenBusy && (!phase.switchingDisplay || phase.refreshingSameDisplay)) {
+          this.native.paintScreenAnnotation(action, points);
+        }
+        return;
+      }
+      if (message?.type === 'route-query' && phase.network) {
         if (!phase.endpointReply || performance.now() - phase.endpointReply > 1000) {
           phase.endpointReply = performance.now();
           void phase.pc.getStats().then(report => {
@@ -1381,21 +2132,56 @@
         }
         return;
       }
-      if (!pointerOnly && message?.type === 'route-endpoint' && phase.network && typeof message.address === 'string' &&
+      if (message?.type === 'route-endpoint' && phase.network && typeof message.address === 'string' &&
           Object.hasOwn(phase.network.matches, message.address) && Number.isInteger(message.port) && Number.isInteger(message.peerPort)) {
         phase.peerEndpoint = { address: message.address, port: message.port, peerPort: message.peerPort, time: performance.now() };
         return;
       }
-      if (!pointerOnly && message?.type === 'session-ended') {
+      if (message?.type === 'session-ended') {
         this.close('对方已退出会话。');
         return;
       }
-      if (!pointerOnly && this.control && this.clipboardSupported) {
+      if (message?.type === 'audio-output-mute') {
+        void this.handleHostAudioMute(phase, message);
+        return;
+      }
+      if (message?.type === 'audio-output-mute-result' && this.role === 'controller' &&
+          phase.audioMuteRequest && message.id === phase.audioMuteRequest.id) {
+        const { changing, timer } = phase.audioMuteRequest;
+        clearTimeout(timer);
+        phase.audioMuteRequest = null;
+        const known = typeof message.muted === 'boolean';
+        if (known) phase.hostAudioMuted = message.muted;
+        this.notify('audio-output-mute', { failed: changing && !known });
+        return;
+      }
+      if (this.role === 'host' && message?.type === 'viewer-mode' && typeof message.viewOnly === 'boolean') {
+        this.peerStartedViewOnly = message.viewOnly;
+        if (message.viewOnly) {
+          phase.viewerPlayback = phase.playbackPressureTime = undefined;
+          phase.bufferWarning = false;
+        }
+        const track = phase.videoSender?.track;
+        if (track && this.control) track.contentHint = message.viewOnly ? 'detail' : 'motion';
+        this.native.reportViewerMode?.(message.viewOnly);
+        return;
+      }
+      if (message?.type === 'video-playback') {
+        if (this.role !== 'host' || (!this.peerInteractiveVideo && !this.desktopLatency) || !this.control || this.peerStartedViewOnly) return;
+        const { bufferMs, decodeMs } = message;
+        const valid = delay => Number.isFinite(delay) && delay >= 0 && delay <= 2000;
+        const now = performance.now();
+        if ((!valid(bufferMs) && !valid(decodeMs)) || now - (phase.lastPlaybackReport ?? -Infinity) < 400) return;
+        phase.lastPlaybackReport = now;
+        phase.viewerPlayback = { time: now, bufferMs: valid(bufferMs) ? bufferMs : 0, decodeMs: valid(decodeMs) ? decodeMs : 0 };
+        return;
+      }
+      if (this.control && this.clipboardSupported) {
         if (message?.type === 'clipboard-watch' && this.role === 'host') {
           if (this.clipboardBridge) {
             phase.clipboardEnabled = message.enabled === true;
             phase.clipboard?.setEnabled(phase.clipboardEnabled);
-          } else this.watchClipboard(phase, message.enabled === true);
+          } else if (this.native.readHostClipboard) this.watchClipboard(phase, message.enabled === true);
           return;
         }
         if (this.clipboardBridge && typeof message?.type === 'string' && message.type.startsWith('clipboard-')) {
@@ -1412,7 +2198,6 @@
         }
       }
       if (data.length > 1600) return;
-      if (pointerOnly && (this.role !== 'host' || message?.action !== 'move' || !Number.isSafeInteger(message.seq))) return;
       if (this.role === 'controller') {
         if (message?.type === 'virtual-desktop-state' && this.desktopTabs &&
             Number.isInteger(message.count) && message.count >= 1 && message.count <= 1024 &&
@@ -1429,7 +2214,7 @@
           return;
         }
         if (message?.type === 'capture-state' && this.captureMode === 'video' &&
-            ['native', 'compatibility', 'dxgi'].includes(message.capturePath)) {
+            ['native', 'compatibility', 'dxgi', 'gpu'].includes(message.capturePath)) {
           this.setCaptureState(message);
           this.notify('capture-state');
           return;
@@ -1455,6 +2240,7 @@
           if (Number.isInteger(message.index) && message.index >= 0 && message.index < this.displayCount) this.displayIndex = message.index;
           if (typeof message.virtualActive === 'boolean') this.virtualActive = message.virtualActive;
           if (typeof message.superActive === 'boolean') this.superActive = message.superActive;
+          if (this.monitorPrivacy && typeof message.monitorsOff === 'boolean') this.monitorsOff = message.monitorsOff;
           this.notify('screen-mode', { mode: message.mode, ok: message.ok === true,
             error: String(message.error || '').slice(0, 60), index: this.displayIndex });
         }
@@ -1502,28 +2288,72 @@
         void this.reportVirtualDesktops(phase, message.action, message.index, message.id, message.revision);
         return;
       }
-      if (!this.control || phase.desktopAction || (phase.switchingDisplay && !phase.refreshingSameDisplay)) return;
-      if (message?.action === 'move' && Number.isSafeInteger(message.seq)) {
-        if (message.seq <= phase.pointerSeq || message.barrier !== phase.pointerBarrier) return;
+      this.receiveInput(phase, message);
+    }
+
+    receiveInputPacket(phase, data, pointerOnly = false) {
+      if (this.phase !== phase || !phase.connected || typeof data !== 'string' || data.length > 4096) return;
+      let message;
+      try { message = JSON.parse(data); } catch { return; }
+      if (pointerOnly && (message?.action !== 'move' || !Number.isSafeInteger(message.seq))) return;
+      this.receiveInput(phase, message);
+    }
+
+    receiveInput(phase, message) {
+      if (this.role !== 'host' || !this.control || phase.desktopAction || (phase.switchingDisplay && !phase.refreshingSameDisplay)) return;
+      const input = parseInput(message);
+      if (!input || ((input.action.startsWith('key') || input.action === 'text') && !this.native.capabilities.keyboard) ||
+          (input.action.startsWith('touch') && !this.native.capabilities.touch)) return;
+      const now = performance.now();
+      if (input.action === 'move' && Number.isSafeInteger(message.seq)) {
+        if (message.seq <= phase.pointerSeq) return;
+        if (message.barrier !== phase.pointerBarrier) {
+          // The unreliable pointer packet can overtake the reliable button-down that it belongs to.
+          if (phase.desktopQuality && message.barrier === phase.pointerBarrier + 1 &&
+              (!phase.pendingBarrierMove || message.seq > phase.pendingBarrierMove.message.seq)) {
+            phase.pendingBarrierMove = { message, time: now };
+          }
+          return;
+        }
         phase.pointerSeq = message.seq;
-      } else if (!pointerOnly && Number.isSafeInteger(message?.barrier) && pointerBarriers.has(message.action)) {
+      } else if (Number.isSafeInteger(message.barrier) && pointerBarriers.has(input.action)) {
+        if (message.barrier <= phase.pointerBarrier) return;
         phase.pointerBarrier = message.barrier;
       }
-      const now = performance.now();
       if (!phase.inputTime || now - phase.inputTime >= 1000) { phase.inputTime = now; phase.inputCount = 0; }
       if (++phase.inputCount > 250) {
         if (phase.inputCount === 251) this.resetInput();
         return;
       }
       try {
-        const input = parseInput(message);
-        if (!input || ((input.action.startsWith('key') || input.action === 'text') && !this.native.capabilities.keyboard) ||
-            (input.action.startsWith('touch') && !this.native.capabilities.touch)) return;
         Promise.resolve(this.native.input(input)).catch(() => {});
+        if (!phase.desktopQuality) return;
+        if (input.action === 'down') phase.mouseButtons = (phase.mouseButtons ?? 0) | (1 << input.button);
+        if (input.action === 'up') phase.mouseButtons = (phase.mouseButtons ?? 0) & ~(1 << input.button);
+        if (input.action === 'reset') {
+          phase.mouseButtons = 0;
+          phase.pendingBarrierMove = undefined;
+          return;
+        }
+        if (['down', 'up', 'tap', 'keyDown', 'scroll'].includes(input.action) || (input.action === 'move' && phase.mouseButtons)) {
+          phase.captureBurstUntil = now + (phase.localNetwork ? 280 : 160);
+        }
+        const pending = phase.pendingBarrierMove;
+        if (pending && pending.message.barrier <= phase.pointerBarrier) {
+          phase.pendingBarrierMove = undefined;
+          if (pending.message.barrier === phase.pointerBarrier && now - pending.time <= 150) this.receiveInput(phase, pending.message);
+        }
       } catch { /* Invalid or stale input is discarded. */ }
     }
 
     resetInput() {
+      if (this.phase) {
+        this.phase.pendingBarrierMove = undefined;
+        this.phase.mouseButtons = 0;
+        this.phase.controllerMouseButtons = 0;
+        this.phase.dragMovementSent = false;
+        this.phase.captureBurstUntil = undefined;
+      }
       if (this.role === 'host' && this.control) Promise.resolve(this.native.input({ action: 'reset' })).catch(() => {});
     }
 
@@ -1531,9 +2361,26 @@
       const phase = this.phase;
       const channel = phase?.frameChannel;
       const frame = this.lastFrame;
-      if (this.role !== 'host' || !phase?.connected || channel?.readyState !== 'open' || channel.bufferedAmount > 96000 || !frame) return;
+      if (this.role !== 'host' || !phase?.connected || channel?.readyState !== 'open' || !frame || frame === phase.lastFrameSent) return;
+      const now = performance.now();
+      if (channel.bufferedAmount > FRAME_CHUNK) {
+        phase.frameBlockedSince ??= now;
+        return;
+      }
+      if (this.native.captureFramePacing) {
+        const delayed = now - (phase.frameBlockedSince ?? now) >= 24;
+        phase.delayedFrames = delayed ? (phase.delayedFrames || 0) + 1 : 0;
+        phase.clearFrames = delayed ? 0 : (phase.clearFrames || 0) + 1;
+        if ((!phase.frameConstrained && phase.delayedFrames >= 3) || (phase.frameConstrained && phase.clearFrames >= 45)) {
+          phase.frameConstrained = !phase.frameConstrained;
+          this.native.captureFramePacing(phase.frameConstrained);
+        }
+      }
+      phase.frameBlockedSince = undefined;
       let source;
-      try { source = atob(frame); } catch { return; }
+      try {
+        source = Uint8Array.fromBase64 ? Uint8Array.fromBase64(frame) : Uint8Array.from(atob(frame), char => char.charCodeAt(0));
+      } catch { return; }
       if (!source.length || source.length > FRAME_LIMIT) return;
       const id = phase.frameId = (phase.frameId || 0) + 1;
       const count = Math.ceil(source.length / FRAME_CHUNK);
@@ -1546,9 +2393,10 @@
         header.setUint16(4, part);
         header.setUint16(6, count);
         header.setUint32(8, source.length);
-        for (let i = 0; i < length; i++) bytes[i + FRAME_HEADER] = source.charCodeAt(offset + i);
+        bytes.set(source.subarray(offset, offset + length), FRAME_HEADER);
         try { channel.send(bytes); } catch { return; }
       }
+      phase.lastFrameSent = frame;
     }
 
     receiveFrame(phase, data) {
@@ -1560,29 +2408,43 @@
       const length = header.getUint32(8);
       const offset = part * FRAME_CHUNK;
       if (!id || length > FRAME_LIMIT || count !== Math.ceil(length / FRAME_CHUNK) || part >= count || data.byteLength !== FRAME_HEADER + Math.min(FRAME_CHUNK, length - offset) || id <= (phase.drawnId || 0)) return;
-      let frame = phase.frame;
-      if (!frame || id > frame.id) frame = phase.frame = { id, length, parts: new Set(), bytes: new Uint8Array(length) };
-      if (id !== frame.id || length !== frame.length || frame.parts.has(part)) return;
+      const assemblies = phase.frameAssemblies ??= new Map();
+      let frame = assemblies.get(id);
+      if (!frame) {
+        if (assemblies.size >= 2) {
+          const oldest = Math.min(...assemblies.keys());
+          if (id < oldest) return;
+          assemblies.delete(oldest);
+        }
+        frame = { length, parts: new Set(), bytes: new Uint8Array(length) };
+        assemblies.set(id, frame);
+      }
+      if (length !== frame.length || frame.parts.has(part)) return;
       frame.bytes.set(new Uint8Array(data, FRAME_HEADER), offset);
       frame.parts.add(part);
       if (frame.parts.size === count) {
         phase.drawnId = id;
-        phase.frame = null;
+        for (const queuedId of assemblies.keys()) if (queuedId <= id) assemblies.delete(queuedId);
         this.notify('frame', new Blob([frame.bytes], { type: 'image/jpeg' }));
       }
     }
 
     dropPeer(phase) {
       if (!phase) return;
+      if (this.role === 'host' && this.screenAnnotations) this.native.paintScreenAnnotation('clear');
       clearTimeout(phase.fallbackTimer);
       clearTimeout(phase.timer);
       clearTimeout(phase.retryTimer);
       phase.connected = false;
+      if (phase.frameConstrained) this.native.captureFramePacing?.(false);
       phase.hevc?.close();
       this.clearMoves(phase);
       clearTimeout(phase.clipboardTimer);
+      clearTimeout(phase.audioMuteRequest?.timer);
       phase.clipboard?.setEnabled(false);
       clearInterval(phase.desktopTimer);
+      clearInterval(phase.videoBudgetTimer);
+      clearInterval(phase.playbackTimer);
       clearTimeout(phase.desktopTimeout);
       phase.terminal?.close();
       phase.pc.close();

@@ -4,7 +4,7 @@
 <p align="center">Windows 与 Android 的跨设备远程协助工具</p>
 <p align="center"><a href="https://github.com/Chiyang001/Shankong/releases/latest">下载客户端</a> · <a href="#快速开始">快速开始</a> · <a href="Server/README.md">自建服务</a></p>
 
-闪控通过 WebRTC P2P 共享 Windows 屏幕。你可以在另一台 Windows 电脑或 Android 手机上观看和操作，通过一次性邀请码进行协助，也可以登录账号管理自己的设备。
+闪控通过 WebRTC P2P 共享屏幕。Windows 和 Android 都可连接同账号的在线 Windows 电脑，Windows 也可直接连接同账号的在线 Android 手机。临时协助使用一次性邀请码。
 
 ## 下载
 
@@ -12,21 +12,22 @@
 
 | 平台 | 下载文件 | 适用场景 |
 | --- | --- | --- |
-| Windows x64 | `Shankong-0.1.1-Windows-x64-Setup.exe` | 推荐安装。内置虚拟显示驱动，启动时请求管理员权限 |
-| Windows x64 | `Shankong-0.1.1-Windows-x64-Portable.zip` | 解压运行。使用虚拟屏或超级屏时需预装驱动，并以管理员权限启动 |
-| Windows ARM64 | `Shankong-0.1.1-Windows-arm64-Portable.zip` | Windows ARM 设备。被控端的虚拟屏和超级屏需要 x64 安装版的驱动 |
-| Android | `Shankong-0.1.1-Android-Universal.apk` | Android 8.0 及以上。安装同一个 APK 即可 |
+| Windows x64 | `Shankong-1.0.0-PreUltra-Windows-x64-Setup.exe` | 推荐安装。内置虚拟显示驱动，安装驱动时可能需要管理员授权 |
+| Windows x64 | `Shankong-1.0.0-PreUltra-Windows-x64-Portable.zip` | 解压运行。虚拟屏和超级屏需要预先安装虚拟显示驱动 |
+| Windows ARM64 | `Shankong-1.0.0-PreUltra-Windows-arm64-Portable.zip` | Windows ARM 设备使用的便携版 |
+| Android | `Shankong-1.0.0-PreUltra-Android-Universal.apk` | Android 8.0 及以上 |
 
 ## 快速开始
 
 1. 在被控的 Windows 电脑安装并启动闪控，按 Windows 提示完成权限确认。便携包需要完整解压，再运行 `FlashRemote.exe`。
-2. 在主控的 Windows 或 Android 设备打开闪控。同账号登录可以连接在线设备，临时协助可在 Windows 端生成邀请码。
-3. 主控发起连接后，被控端确认观看或控制权限。连接双方需要使用同一个信令服务。可在应用的设置中更换地址。
+2. 在主控端选择同账号的在线设备。Windows 上可点击整块屏幕预览发起连接。临时协助由被控端生成邀请码。
+3. 从 Windows 连接同账号的 Android 手机时，请让手机上的闪控保持在前台。连接时在手机上确认 Android 屏幕共享授权。需要点按和滑动时，请提前启用「闪控远程触控」。
+4. 临时协助时，由被控端确认观看或控制权限。连接双方需要使用同一个信令服务。可在应用的设置中更换地址。
 
 ## 主要功能
 
 - **屏幕与输入**　支持观看、鼠标键盘、手机触控、画质调整、系统声音和小窗。
-- **远程工具**　支持截图、录屏、批注、双向文件传输及文本剪贴板。
+- **远程工具**　支持截图、录屏、双向文件传输及跨设备剪贴板。两台 Windows 电脑可以实时同步画面批注。
 - **设备管理**　支持账号设备列表、收藏、重命名、会话提示和快捷键。
 - **Windows 显示模式**　在受支持的 x64 被控端可使用虚拟屏、超级屏和隐私屏保。同账号连接可使用终端等远程工具，具体能力由被控端设置决定。
 
@@ -34,7 +35,7 @@
 
 ## 视频编码
 
-Windows 被控端和主控端均支持 WebRTC H.265 时，闪控优先使用 H.265 视频轨。视频轨无法使用 H.265 时，如果主控端能用 WebCodecs 解码 HEVC，闪控还可通过数据通道发送 Windows Media Foundation 编码的 HEVC 码流。主控端确认解出首帧后，闪控暂停兼容视频轨的编码。HEVC 不可用时，画面使用兼容视频编码。Windows 的连接详情和 Android 的网络信息可查看当前编码。
+Windows 远控优先使用 H.265，也支持通过数据通道发送由 Windows Media Foundation 编码的 HEVC 画面。HEVC 不可用时使用 H.264。Windows 的连接详情和 Android 的网络信息可查看当前编码。
 
 ## 从源码构建
 

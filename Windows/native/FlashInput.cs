@@ -29,6 +29,7 @@ internal static class FlashInput
     private const uint TouchUpdate = 0x00020000;
     private const uint TouchUp = 0x00040000;
     private const uint ActiveTouch = TouchInRange | TouchInContact;
+    private const int CaptionMinimize = 8, CaptionMaximize = 9, CaptionClose = 20;
 
     private static readonly uint[] ButtonDown = { 0x0002, 0x0020, 0x0008 };
     private static readonly uint[] ButtonUp = { 0x0004, 0x0040, 0x0010 };
@@ -36,6 +37,8 @@ internal static class FlashInput
     private static readonly bool[] HeldButtons = new bool[3];
     private static IntPtr sharingWindow;
     private static int pendingCaption;
+    private static uint captionTouchContact;
+    private static int pendingTouchCaption;
     private static uint lastTapTime;
     private static int lastTapX, lastTapY;
     private const string ExplorerKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer";
@@ -44,14 +47,32 @@ internal static class FlashInput
     [DllImport("user32")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32")] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32")] private static extern uint GetDoubleClickTime();
+    [DllImport("user32", EntryPoint = "PostMessageW")] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32")] private static extern bool IsZoomed(IntPtr hwnd);
 
-    private static int CaptionButton(int x, int y) {
-        var point = new PointerPoint { X = x, Y = y };
+    private static int CaptionButton(PointerPoint point) {
         if (sharingWindow == IntPtr.Zero || GetAncestor(WindowFromPoint(point), 2) != sharingWindow) return 0;
         IntPtr hit;
-        if (SendMessageTimeout(sharingWindow, 0x84, IntPtr.Zero, new IntPtr((y << 16) | (x & 65535)), 2, 70, out hit) == IntPtr.Zero) return 0;
+        var position = new IntPtr((point.Y << 16) | (point.X & 65535));
+        if (SendMessageTimeout(sharingWindow, 0x84, IntPtr.Zero, position, 2, 70, out hit) == IntPtr.Zero) return 0;
         int button = hit.ToInt32();
-        return button == 8 || button == 9 || button == 20 ? button : 0;
+        return button == CaptionMinimize || button == CaptionMaximize || button == CaptionClose ? button : 0;
+    }
+
+    private static void InvokeCaptionButton(int button)
+    {
+        const uint systemCommand = 0x0112;
+        const int minimize = 0xF020, maximize = 0xF030, close = 0xF060, restore = 0xF120;
+        int command;
+        switch (button)
+        {
+            case CaptionMinimize: command = minimize; break;
+            case CaptionMaximize: command = IsZoomed(sharingWindow) ? restore : maximize; break;
+            case CaptionClose: command = close; break;
+            default: return;
+        }
+        // Keep FlashRemote's message loop available to deliver frames and subsequent input.
+        PostMessage(sharingWindow, systemCommand, new IntPtr(command), new IntPtr(-1));
     }
     private static readonly int InputSize = Marshal.SizeOf(typeof(Input));
     private static readonly object TouchGate = new object();
@@ -391,6 +412,14 @@ internal static class FlashInput
             int interval;
             if (command.Length != 4 || !ReadInteger(command[3], 0, 300, out interval) ||
                 HeldButtons[0] || pendingCaption != 0) return;
+            int caption = CaptionButton(MouseScreenPoint(x, y, width, height));
+            if (caption != 0)
+            {
+                lastTapTime = 0;
+                Send(Mouse(flags, absoluteX, absoluteY, 0));
+                InvokeCaptionButton(caption);
+                return;
+            }
             uint now = unchecked((uint)Environment.TickCount);
             uint time = now;
             // Keep the phone's tap interval when the second click is delayed in transit.
@@ -424,18 +453,20 @@ internal static class FlashInput
         int button;
         if (command.Length != 4 || !ReadInteger(command[3], 0, 2, out button)) return;
         bool down = action == "down";
-        if (button == 0 && (down || pendingCaption != 0)) {
-            int px = GetSystemMetrics(76) + (int)((long)x * (width - 1) / CoordinateScale);
-            int py = GetSystemMetrics(77) + (int)((long)y * (height - 1) / CoordinateScale);
-            int hit = CaptionButton(px, py);
-            if (down && hit != 0) {
-                pendingCaption = hit;
+        if (button == 0 && (pendingCaption != 0 || down && !HeldButtons[0]))
+        {
+            if (!down)
+            {
+                int pressed = pendingCaption;
+                pendingCaption = 0;
+                if (CaptionButton(MouseScreenPoint(x, y, width, height)) == pressed) InvokeCaptionButton(pressed);
                 return;
             }
-            if (!down && pendingCaption != 0) {
-                // The native caption's modal loop can block the IPC that would deliver mouse-up.
-                if (hit == pendingCaption) Send(Mouse(flags | ButtonDown[0], absoluteX, absoluteY, 0), Mouse(flags | ButtonUp[0], absoluteX, absoluteY, 0));
-                pendingCaption = 0;
+            if (pendingCaption != 0) return;
+            pendingCaption = CaptionButton(MouseScreenPoint(x, y, width, height));
+            if (pendingCaption != 0)
+            {
+                Send(Mouse(flags, absoluteX, absoluteY, 0));
                 return;
             }
         }
@@ -448,6 +479,14 @@ internal static class FlashInput
     {
         long pixel = (long)coordinate * (dimension - 1) / CoordinateScale;
         return (int)((pixel * 65536 + 32768) / dimension);
+    }
+
+    private static PointerPoint MouseScreenPoint(int x, int y, int width, int height)
+    {
+        return new PointerPoint {
+            X = GetSystemMetrics(76) + (int)((long)x * (width - 1) / CoordinateScale),
+            Y = GetSystemMetrics(77) + (int)((long)y * (height - 1) / CoordinateScale),
+        };
     }
 
     private static void SendTouch(string[] command)
@@ -467,6 +506,30 @@ internal static class FlashInput
         uint contact = (uint)id;
         lock (TouchGate)
         {
+            if (contact == captionTouchContact)
+            {
+                if (command[0] == "touchUp" || command[0] == "touchCancel")
+                {
+                    int pressed = pendingTouchCaption;
+                    captionTouchContact = 0;
+                    pendingTouchCaption = 0;
+                    if (command[0] == "touchUp" && pressed != 0 && CaptionButton(point) == pressed) InvokeCaptionButton(pressed);
+                }
+                return;
+            }
+            if (command[0] == "touchDown")
+            {
+                if (captionTouchContact != 0) pendingTouchCaption = 0;
+                else if (HeldTouches.Count == 0)
+                {
+                    pendingTouchCaption = CaptionButton(point);
+                    if (pendingTouchCaption != 0)
+                    {
+                        captionTouchContact = contact;
+                        return;
+                    }
+                }
+            }
             if (!touchInitialized)
             {
                 if (command[0] != "touchDown") return;
@@ -553,6 +616,8 @@ internal static class FlashInput
         lastTapTime = 0;
         lock (TouchGate)
         {
+            captionTouchContact = 0;
+            pendingTouchCaption = 0;
             if (HeldTouches.Count != 0)
             {
                 var frame = new List<PointerTouchInfo>(HeldTouches.Count);

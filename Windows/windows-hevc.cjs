@@ -3,13 +3,15 @@
 const { spawn } = require('node:child_process');
 const MAX_UNIT = 4 * 1024 * 1024;
 
-function createHevcEncoder(executable, width, height, fps, bitrate, format) {
+function createHevcEncoder(executable, width, height, fps, bitrate, format, onUnit) {
   if (![width, height, fps, bitrate].every(Number.isInteger) || width < 2 || height < 2 ||
       width > 3840 || height > 3840 || width * height > 3840 * 2160 || ((width | height) & 1) ||
       fps < 1 || fps > 144 || bitrate < 100000 || bitrate > 120000000 ||
       !['NV12', 'I420', 'RGBX'].includes(format)) throw new Error('HEVC 编码参数无效。');
   const size = width * height * (format === 'RGBX' ? 4 : 1.5);
-  const child = spawn(executable, [width, height, fps, bitrate, format].map(String),
+  const args = [width, height, fps, bitrate, format].map(String);
+  if (onUnit) args.push('low-latency');
+  const child = spawn(executable, args,
     { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
   let closed = false, writing = false, length = 0, queued = 0;
   let units = [];
@@ -34,8 +36,12 @@ function createHevcEncoder(executable, width, height, fps, bitrate, format) {
       }
       const unit = child.stdout.read(length);
       if (!unit) return;
-      units.push(unit);
-      queued += length;
+      if (onUnit) {
+        try { onUnit(unit); } catch { close(); return; }
+      } else {
+        units.push(unit);
+        queued += length;
+      }
       length = 0;
     }
   });

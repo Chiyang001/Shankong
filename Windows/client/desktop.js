@@ -1,7 +1,7 @@
 (() => {
   const $ = id => document.getElementById(id);
 
-  function setupDesktop({ serverAddress, isBusy, setViewOnly, releaseInputs, toast, stop, openAccount, accessChanged, hideViewer, resumeViewer }) {
+  function setupDesktop({ serverAddress, isBusy, setViewOnly, releaseInputs, pictureBounds, toast, stop, openAccount, accessChanged, hideViewer, resumeViewer }) {
     document.body.classList.add('windows');
     const sidebar = $('desktop-sidebar');
     const profile = $('desktop-profile');
@@ -18,7 +18,7 @@
     $('desktop-device-actions').prepend($('account-open'));
     $('desktop-account-notice').append($('account-status'));
     $('desktop-recent').before(document.querySelector('.device-grid'));
-    $('desktop-network-settings').append($('settings-form'));
+    $('settings-network').prepend($('settings-form'), $('proxy-form'));
     $('remote-actions').append($('remote-tools'));
     sidebar.hidden = $('desktop-workspace').hidden = false;
 
@@ -32,6 +32,7 @@
     const refreshDevicesButton = $('desktop-device-refresh');
     const sessionStatus = $('session-status');
     const connect = $('desktop-device-connect');
+    const connectLabel = $('desktop-device-connect-label');
     const remote = $('remote');
     const tools = $('remote-tools');
     const options = $('remote-options');
@@ -104,6 +105,14 @@
         next.focus();
       });
     }
+    const choosePrivacyBackground = $('privacy-background-choose');
+    const resetPrivacyBackground = $('privacy-background-default');
+    let customPrivacyBackground = false;
+    let savingPrivacyBackground = false;
+    function updatePrivacyBackgroundButtons() {
+      choosePrivacyBackground.disabled = savingPrivacyBackground;
+      resetPrivacyBackground.disabled = savingPrivacyBackground || !customPrivacyBackground;
+    }
     function syncNativeSettings(values) {
       for (const control of document.querySelectorAll('[data-native-pref]')) {
         const key = control.dataset.nativePref;
@@ -113,6 +122,9 @@
         control.title = control.disabled ? '请在打包后的闪控中设置开机启动。' : '';
       }
       $('desktop-download-path').textContent = values.downloadDirectory || '';
+      customPrivacyBackground = values.customPrivacyBackground === true;
+      $('privacy-background-status').textContent = customPrivacyBackground ? '自定义图片' : '默认背景';
+      updatePrivacyBackgroundButtons();
     }
     window.flashNative.getPreferences?.().then(syncNativeSettings).catch(() => {});
     for (const control of document.querySelectorAll('[data-native-pref]')) {
@@ -128,6 +140,25 @@
         error.hidden = true;
         try { syncNativeSettings(await window.flashNative.selectDownloadDirectory(open)); }
         catch { error.textContent = '无法访问所选文件夹。'; error.hidden = false; }
+      });
+    }
+    for (const [button, reset] of [[choosePrivacyBackground, false], [resetPrivacyBackground, true]]) {
+      button.addEventListener('click', async () => {
+        const error = $('privacy-background-error');
+        error.hidden = true;
+        savingPrivacyBackground = true;
+        updatePrivacyBackgroundButtons();
+        try {
+          const result = await window.flashNative.selectPrivacyBackground(reset);
+          if (!result || result.error) throw new Error(result?.error || '无法更改隐私屏保背景。');
+          syncNativeSettings(result);
+        } catch (failure) {
+          error.textContent = failure.message;
+          error.hidden = false;
+        } finally {
+          savingPrivacyBackground = false;
+          updatePrivacyBackgroundButtons();
+        }
       });
     }
     let currentView = 'devices';
@@ -160,6 +191,12 @@
     const volume = $('remote-volume');
     const mute = $('remote-mute');
     const powerFeedback = $('remote-power-feedback');
+    function syncHostAudioMute() {
+      const phase = session?.phase;
+      mute.disabled = !session?.hostAudioMuteAllowed || session.clipboardViewOnly || !phase?.connected ||
+        !!phase.audioMuteRequest || typeof phase.hostAudioMuted !== 'boolean';
+      mute.setAttribute('aria-pressed', String(phase?.hostAudioMuted === true));
+    }
     function syncDesktopTabs() {
       const { count, index, revision } = session?.virtualDesktops ?? { count: 1, index: 0 };
       const pending = session?.phase?.desktopPending === true;
@@ -226,6 +263,12 @@
     const annotationContext = annotation.getContext('2d');
     const strokes = [];
     let stroke;
+    let annotationPointer;
+    let annotationTimer;
+    let annotationDisplay;
+    let annotationDesktop;
+    let pendingInk = [];
+    let inkStarted = false;
 
     function showFileDialog() {
       showTools(false);
@@ -413,16 +456,25 @@
     });
 
     let connectionButtonState;
+    function setConnectLabel(label, connecting = false) {
+      if (connectLabel.textContent !== label) connectLabel.textContent = label;
+      connectLabel.toggleAttribute('data-connecting', connecting);
+    }
+
     function showSessionStatus(view, role) {
       if (role === 'host') connectionButtonState = undefined;
       if (view === 'devices' && connectionButtonState) {
         const title = $('status-title').textContent;
-        connectionButtonState.label = title === '会话结束' ? '进入桌面' : title === '连接未完成' ? '连接已中断 · 重试' : title;
+        connectionButtonState.connecting = role === 'controller' && sessionStatus.dataset.state === 'working';
+        connectionButtonState.label = title === '会话结束' ? connectionButtonState.entryLabel :
+          title === '连接未完成' ? '连接已中断 · 重试' : title;
         if (selected === connectionButtonState.id) {
-          connect.firstChild.nodeValue = connectionButtonState.label;
+          setConnectLabel(connectionButtonState.label, connectionButtonState.connecting);
           connect.title = $('status-detail').textContent;
-          sessionStatus.hidden = true;
-          return;
+          if (!sessionStatus.hasAttribute('data-waiting-unlock')) {
+            sessionStatus.hidden = true;
+            return;
+          }
         }
       }
       const page = $('desktop-' + view);
@@ -442,7 +494,6 @@
 
     function deviceStatus(item) {
       if (item.id === deviceState.ownId) return '本机';
-      if (item.platform === 'android') return '仅查看信息';
       return item.busy ? '使用中' : item.online ? '在线' : '离线';
     }
 
@@ -496,7 +547,7 @@
     }
 
     function drawPreview(item, own) {
-      const key = currentView === 'devices' && item?.platform === 'windows' && libraryKey
+      const key = currentView === 'devices' && item && libraryKey
         ? libraryKey + '/preview/' + item.id : null;
       if (previewSelection === key) return;
       previewSelection = key;
@@ -515,21 +566,35 @@
 
     function capturePreview() {
       if (!previewScope || previewScope !== libraryKey || Date.now() - lastCapture < 30000) return;
-      const frame = !video.hidden && video.readyState >= 2 ? video : $('remote-canvas');
-      if (frame.hidden) return;
-      const width = frame.videoWidth || frame.width;
-      const height = frame.videoHeight || frame.height;
-      if (!width || !height) return;
-      const scale = Math.min(1, 640 / width, 360 / height);
-      const thumbnail = document.createElement('canvas');
-      thumbnail.width = Math.max(1, Math.round(width * scale));
-      thumbnail.height = Math.max(1, Math.round(height * scale));
-      thumbnail.getContext('2d').drawImage(frame, 0, 0, thumbnail.width, thumbnail.height);
-      const url = thumbnail.toDataURL('image/jpeg', .65);
-      const key = previewScope + '/preview/' + session.pairing.deviceId;
-      writeSetting(key, url);
-      if (key === previewSelection) paintPreview(url, '最近一次会话画面');
+      const current = session;
+      const scope = previewScope;
+      const key = scope + '/preview/' + current.pairing.deviceId;
       lastCapture = Date.now();
+      requestIdleCallback(() => {
+        if (session !== current || scope !== libraryKey) return;
+        const frame = !video.hidden && video.readyState >= 2 ? video : $('remote-canvas');
+        const width = frame.videoWidth || frame.width;
+        const height = frame.videoHeight || frame.height;
+        if (frame.hidden || !width || !height) {
+          lastCapture = 0;
+          return;
+        }
+        const scale = Math.min(1, 640 / width, 360 / height);
+        const thumbnail = document.createElement('canvas');
+        thumbnail.width = Math.max(1, Math.round(width * scale));
+        thumbnail.height = Math.max(1, Math.round(height * scale));
+        thumbnail.getContext('2d').drawImage(frame, 0, 0, thumbnail.width, thumbnail.height);
+        thumbnail.toBlob(blob => {
+          if (!blob || scope !== libraryKey) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (scope !== libraryKey) return;
+            writeSetting(key, reader.result);
+            if (key === previewSelection) paintPreview(reader.result, '最近一次会话画面');
+          };
+          reader.readAsDataURL(blob);
+        }, 'image/jpeg', .65);
+      }, { timeout: 2500 });
     }
 
     function drawDeviceSelection() {
@@ -558,16 +623,17 @@
       }
       const state = $('desktop-device-state');
       state.hidden = !item;
-      state.dataset.state = phone ? 'information' : item?.busy ? 'busy' : item?.online ? 'online' : 'offline';
+      state.dataset.state = item?.busy ? 'busy' : item?.online ? 'online' : 'offline';
       state.textContent = item ? deviceStatus(item) : '';
       monitorIcon.querySelector('use').setAttribute('href', deviceIconSource(item));
+      $('desktop-preview-icon').querySelector('use').setAttribute('href', deviceIconSource(item));
       const emptyTitle = unavailableService ? '设备列表暂不可用' : '暂无设备';
       $('desktop-device-title').textContent = item?.name ?? (deviceState?.accountEmail ? emptyTitle : '登录后查看设备');
       const description = $('desktop-device-description');
-      description.textContent = phone ? '同账号下的 Android 设备。'
-        : own ? '其他已登录同一账号的设备可以向本机发起连接。'
-        : item?.busy ? '这台电脑有一个会话正在处理。'
+      description.textContent = own ? '其他已登录同一账号的设备可以向本机发起连接。'
+        : item?.busy ? '此设备正在处理一个连接。'
         : item?.online ? '可通过同一账号直接连接。'
+        : phone ? '在手机上打开闪控并保持前台后即可连接。'
         : item ? '在这台电脑上打开闪控后即可连接。'
         : unavailableService ? '连接恢复后会自动刷新设备。'
         : deviceState?.accountEmail ? '在其他电脑或手机上打开闪控并登录同一账号。'
@@ -575,16 +641,17 @@
       description.hidden = !description.textContent;
       drawDeviceFacts(item);
       drawPreview(item, own);
-      $('desktop-device-access').hidden = item?.platform !== 'windows';
+      connect.hidden = !item;
       $('desktop-device-tools').hidden = !remoteWindows;
-      const unavailable = $('desktop-device-unavailable');
-      const connectingHere = connectionButtonState?.id === item?.id && !!connectionButtonState;
-      connect.firstChild.nodeValue = connectingHere ? connectionButtonState.label : '进入桌面';
+      const connectingHere = !!(item && connectionButtonState?.id === item.id);
+      const entryLabel = phone ? '远程连接' : '进入桌面';
+      const label = own ? '本机屏幕' : connectingHere && busy ? connectionButtonState.label :
+        !item?.online ? '设备离线' : item.busy ? '设备正在使用' :
+        connectingHere ? connectionButtonState.label : entryLabel;
+      setConnectLabel(label, connectingHere && busy && connectionButtonState.connecting);
       if (!connectingHere) connect.removeAttribute('title');
-      connect.hidden = !remoteWindows || (!connectingHere && (!item.online || Boolean(item.busy)));
-      unavailable.hidden = !remoteWindows || !connect.hidden;
-      unavailable.textContent = item?.busy ? '设备正在使用' : '设备离线';
-      connect.disabled = watch.disabled = connect.hidden || busy || !item?.online || !!item.busy;
+      connect.disabled = !item || own || busy || !item.online || !!item.busy;
+      watch.disabled = !remoteWindows || connect.disabled;
       $('desktop-device-wake').disabled = !remoteWindows || !!item?.online || busy;
       $('desktop-device-files').disabled = $('desktop-device-terminal').disabled = watch.disabled;
       $('desktop-quick-start').hidden = !remoteWindows;
@@ -608,8 +675,7 @@
       showProfile(next.accountEmail);
       $('desktop-restore-device').hidden = !next.localDeviceRemoved;
       $('desktop-restore-device').disabled = isBusy();
-      const computers = devices.filter(device => device.platform === 'windows');
-      $('desktop-sidebar-devices').hidden = !computers.length;
+      $('desktop-sidebar-devices').hidden = !devices.length;
       if (selected && !devices.some(device => device.id === selected)) selected = undefined;
       const sameRows = last?.devices.length === devices.length && devices.every(({ id, name, online, busy, platform }, index) => {
         const old = last.devices[index];
@@ -617,7 +683,7 @@
       });
       if (!sameRows) {
         deviceList.replaceChildren();
-        for (const item of computers) {
+        for (const item of devices) {
           const button = document.createElement('button');
           button.type = 'button';
           button.className = 'desktop-device-button';
@@ -636,13 +702,11 @@
             localLabel.textContent = '本机';
             button.append(localLabel);
           }
-          if (item.platform === 'windows') {
-            const dot = document.createElement('span');
-            dot.className = 'status-dot';
-            dot.dataset.state = item.busy ? 'busy' : item.online ? 'online' : 'offline';
-            dot.setAttribute('aria-hidden', 'true');
-            button.append(dot);
-          }
+          const dot = document.createElement('span');
+          dot.className = 'status-dot';
+          dot.dataset.state = item.busy ? 'busy' : item.online ? 'online' : 'offline';
+          dot.setAttribute('aria-hidden', 'true');
+          button.append(dot);
           button.addEventListener('click', () => { selected = item.id; showView('devices'); });
           deviceList.append(button);
           if (item.id === hadFocus) button.focus();
@@ -670,13 +734,15 @@
 
     function connectDevice(view, quickLaunch, tool) {
       const device = deviceState?.devices.find(item => item.id === selected);
-      if (device?.platform === 'windows' && device.online && !device.busy && device.id !== deviceState.ownId && !deviceState.busy && !isBusy()) {
-        connectionButtonState = { id: device.id, label: '正在连接…' };
-        connect.firstChild.nodeValue = connectionButtonState.label;
+      if (device?.online && !device.busy && device.id !== deviceState.ownId && !deviceState.busy && !isBusy()) {
+        const attempt = connectionButtonState = { id: device.id, label: '正在连接…', connecting: true,
+          entryLabel: device.platform === 'android' ? '远程连接' : '进入桌面' };
+        setConnectLabel(attempt.label, true);
         Promise.resolve(deviceState.connect(device, view, quickLaunch, undefined, tool)).finally(() => {
-          if (!isBusy() && connectionButtonState?.id === device.id && connectionButtonState.label === '正在连接…') {
-            connectionButtonState.label = '连接未完成 · 重试';
-            if (selected === device.id) connect.firstChild.nodeValue = connectionButtonState.label;
+          if (!isBusy() && connectionButtonState === attempt && attempt.connecting) {
+            attempt.connecting = false;
+            attempt.label = '连接未完成 · 重试';
+            if (selected === device.id) setConnectLabel(attempt.label);
           }
         });
       }
@@ -701,7 +767,7 @@
           row.className = 'desktop-card desktop-overview-row';
           row.type = 'button';
           row.dataset.platform = item.platform;
-          if (item.platform === 'windows') row.dataset.online = String(Boolean(item.online));
+          row.dataset.online = String(Boolean(item.online));
           const name = document.createElement('strong');
           name.textContent = item.name;
           const info = document.createElement('span');
@@ -960,30 +1026,43 @@
       $('remote-elapsed').textContent = duration.slice(duration[0] ? 0 : 1).map(n => String(n).padStart(2, '0')).join(':');
       const phase = current.phase;
       if (!phase?.pc) return;
-      const video = $('remote-video');
-      const canvas = $('remote-canvas');
-      const size = !video.hidden ? [video.videoWidth, video.videoHeight] : !canvas.hidden ? [canvas.width, canvas.height] : [];
-      $('remote-stats-size').textContent = size[0] ? size.join(' × ') : '—';
-      $('remote-stats-capture').textContent = { native: '原生', compatibility: '兼容', dxgi: 'DXGI' }[current.capturePath] || '—';
-      $('remote-stats-route').textContent = current.phase.connected ? 'P2P 直连' : '正在连接';
       try {
         const report = await phase.pc.getStats();
         if (session !== current || current.phase !== phase) return;
-        const selectedPair = [...report.values()].find(row => row.type === 'transport' && row.selectedCandidatePairId);
+        const rows = [...report.values()];
+        const selectedPair = rows.find(row => row.type === 'transport' && row.selectedCandidatePairId);
         const pair = selectedPair && report.get(selectedPair.selectedCandidatePairId);
+        const inbound = rows.find(row => row.type === 'inbound-rtp' && row.kind === 'video');
+        current.reportVideoPlayback(phase, inbound);
         if (phase.connected) {
           const label = current.routeLabel(phase, report, pair);
-          $('remote-stats-route').textContent = $('route-label').textContent = label;
+          const route = $('route-label');
+          if (route.textContent !== label) route.textContent = label;
+          if (!stats.hidden) $('remote-stats-route').textContent = label;
           if (pair && previewScope && previewScope === libraryKey && phase.routeLabel !== label) {
             phase.routeLabel = label;
             writeSetting(libraryKey + '/route/' + current.pairing.deviceId, label);
           }
         }
         if (stats.hidden) return;
+        if (!phase.connected) $('remote-stats-route').textContent = '正在连接';
+        const video = $('remote-video');
+        const canvas = $('remote-canvas');
+        const size = !video.hidden ? [video.videoWidth, video.videoHeight] : !canvas.hidden ? [canvas.width, canvas.height] : [];
+        $('remote-stats-size').textContent = size[0] ? size.join(' × ') : '—';
+        $('remote-stats-capture').textContent = { native: '原生', compatibility: '兼容', dxgi: 'DXGI', gpu: 'WGC GPU' }[current.capturePath] || '—';
         const rtt = pair?.currentRoundTripTime;
         $('remote-stats-rtt').textContent = Number.isFinite(rtt) ? `${Math.round(rtt * 1000)} ms` : '—';
-        const inbound = [...report.values()].find(row => row.type === 'inbound-rtp' && row.kind === 'video');
         const hevc = phase.hevc?.active;
+        for (const [element, duration, count] of [
+          ['remote-stats-buffer', 'jitterBufferDelay', 'jitterBufferEmittedCount'],
+          ['remote-stats-decode', 'totalDecodeTime', 'framesDecoded'],
+        ]) {
+          const samples = inbound?.[count] - lastStats?.[count];
+          const delay = (inbound?.[duration] - lastStats?.[duration]) * 1000 / samples;
+          const measured = !hevc && inbound?.id && lastStats?.id === inbound.id && samples > 0 && Number.isFinite(delay) && delay >= 0;
+          $(element).textContent = measured ? delay.toFixed(1) + ' ms' : '—';
+        }
         $('remote-stats-codec').textContent = hevc ? 'HEVC · Windows 原生' : report.get(inbound?.codecId)?.mimeType?.split('/')[1] || '—';
         if (hevc) {
           const { fps, mbps } = phase.hevc.metrics();
@@ -1046,18 +1125,25 @@
     });
 
     const privacyButton = $('remote-privacy');
+    const monitorPrivacyButton = $('remote-monitors-off');
     function syncPrivacy() {
       privacyButton.setAttribute('aria-pressed', String(session?.privacyEnabled === true));
       privacyButton.disabled = typeof session?.privacyEnabled !== 'boolean' || !session?.phase?.connected ||
         !!pendingScreenMode || $('remote-view-only').getAttribute('aria-pressed') === 'true';
+      monitorPrivacyButton.hidden = !session?.monitorPrivacy;
+      monitorPrivacyButton.setAttribute('aria-pressed', String(session?.monitorsOff === true));
+      monitorPrivacyButton.disabled = privacyButton.disabled;
     }
     privacyButton.addEventListener('click', () => session?.screenMode(session.privacyEnabled ? 'privacy-off' : 'privacy'));
+    monitorPrivacyButton.addEventListener('click', () => session?.screenMode(session.monitorsOff ? 'monitors-on' : 'monitors-off'));
     function openRemote(next) {
       privacyButton.disabled = true;
       privacyButton.setAttribute('aria-pressed', 'false');
       stats.hidden = !readSetting('flash.windows.showNetwork', false);
       $('remote-stats-toggle').setAttribute('aria-pressed', String(!stats.hidden));
       session = next;
+      annotationDisplay = next.displayIndex;
+      annotationDesktop = undefined;
       previewScope = next.pairing?.type === 'connect-device' ? libraryKey : null;
       lastCapture = 0;
       connectedAt = null;
@@ -1074,11 +1160,11 @@
       clearScreenModeRequest();
       syncScreenModes();
       displayNote.hidden = true;
-      volume.disabled = mute.disabled = !next.receivesAudio;
-      video.muted = !next.receivesAudio || readSetting('flash.windows.remoteMuted', false);
+      volume.disabled = !next.receivesAudio;
+      video.muted = !next.receivesAudio;
       volume.value = String(readSetting('flash.windows.remoteVolume', 100));
       video.volume = Number(volume.value) / 100;
-      mute.setAttribute('aria-pressed', String(video.muted && next.receivesAudio));
+      syncHostAudioMute();
       $('remote-power-tools').hidden = !next.powerAllowed;
       powerFeedback.hidden = true;
       for (const name of ['bitrate', 'framerate']) $('remote-' + name).disabled = !next.viewerOptions;
@@ -1119,9 +1205,21 @@
     const anchor = document.createComment('control center');
     options.before(anchor);
     let dockEdge = 'top';
-    let dockFraction = 1;
+    let dockFraction = 0.75;
+    let dockTimer;
     let drag;
     let suppressClick = false;
+
+    function scheduleDockCollapse(delay) {
+      clearTimeout(dockTimer);
+      dockTimer = setTimeout(() => { delete options.dataset.dockActive; }, delay);
+    }
+
+    function revealDock() {
+      if (document.fullscreenElement !== remote) return;
+      options.dataset.dockActive = '';
+      scheduleDockCollapse(1400);
+    }
 
     function layoutSubmenu() {
       if (!submenu || tools.hidden) return;
@@ -1149,6 +1247,7 @@
         if (submenu) {
           trigger.setAttribute('aria-expanded', 'true');
           submenu.hidden = false;
+          if (submenu.id === 'remote-panel-sound') session?.requestHostAudioMute();
           layoutSubmenu();
         }
       }
@@ -1160,15 +1259,17 @@
 
     function layoutDock() {
       if (document.fullscreenElement !== remote) { layoutSubmenu(); return; }
-      const maxX = remote.clientWidth - options.offsetWidth;
-      const maxY = remote.clientHeight - options.offsetHeight;
-      const x = dockEdge === 'top' ? maxX * dockFraction : dockEdge === 'left' ? 0 : maxX;
+      const maxX = Math.max(0, remote.clientWidth - options.offsetWidth);
+      const maxY = Math.max(0, remote.clientHeight - options.offsetHeight);
+      const centerX = remote.clientWidth * dockFraction - options.offsetWidth / 2;
+      const x = dockEdge === 'top' ? Math.max(0, Math.min(centerX, maxX)) : dockEdge === 'left' ? 0 : maxX;
       const y = dockEdge === 'top' ? 0 : maxY * dockFraction;
+      options.dataset.dockEdge = dockEdge;
       options.style.left = x + 'px';
       options.style.top = y + 'px';
       if (tools.hidden) return;
       const panelX = dockEdge === 'left' ? options.offsetWidth + 6 :
-        dockEdge === 'right' ? x - tools.offsetWidth - 6 : x - tools.offsetWidth / 2;
+        dockEdge === 'right' ? x - tools.offsetWidth - 6 : x + (options.offsetWidth - tools.offsetWidth) / 2;
       tools.style.left = Math.max(0, Math.min(panelX, remote.clientWidth - tools.offsetWidth)) + 'px';
       tools.style.top = Math.max(0, Math.min(dockEdge === 'top' ? options.offsetHeight + 6 : y,
         remote.clientHeight - tools.offsetHeight)) + 'px';
@@ -1178,9 +1279,14 @@
     document.addEventListener('fullscreenchange', () => {
       showTools(false);
       if (document.fullscreenElement === remote) {
+        options.removeAttribute('title');
         remote.append(options, tools);
         layoutDock();
+        revealDock();
       } else {
+        clearTimeout(dockTimer);
+        delete options.dataset.dockActive;
+        options.title = options.getAttribute('aria-label');
         anchor.after(options);
         actionBar.append(tools);
         for (const element of [tools, options]) {
@@ -1212,15 +1318,20 @@
         items[(items.indexOf(button) + items.length + step) % items.length]?.focus();
       }
     });
-    options.setAttribute('aria-label', '控制中心');
-    options.title = '控制中心';
+    options.title = options.getAttribute('aria-label');
+    options.addEventListener('pointerenter', revealDock);
+    options.addEventListener('pointerleave', () => {
+      if (document.fullscreenElement === remote) scheduleDockCollapse(350);
+    });
     options.addEventListener('pointerdown', event => {
       suppressClick = false;
       if (document.fullscreenElement !== remote || event.button !== 0) return;
       drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      options.dataset.dragging = '';
       options.setPointerCapture(event.pointerId);
     });
     options.addEventListener('pointermove', event => {
+      revealDock();
       if (drag?.id !== event.pointerId) return;
       const x = event.clientX, y = event.clientY;
       if (!suppressClick && Math.hypot(x - drag.x, y - drag.y) < 5) return;
@@ -1230,7 +1341,10 @@
       dockFraction = Math.max(0, Math.min(1, dockEdge === 'top' ? x / width : y / height));
       layoutDock();
     });
-    options.addEventListener('lostpointercapture', () => { drag = null; });
+    options.addEventListener('lostpointercapture', () => {
+      drag = null;
+      delete options.dataset.dragging;
+    });
     options.addEventListener('click', event => {
       if (!suppressClick || !event.detail) showTools(tools.hidden);
       suppressClick = false;
@@ -1255,6 +1369,7 @@
       setViewOnly(enabled);
       syncPrivacy();
       syncScreenModes();
+      syncHostAudioMute();
       for (const shortcut of remote.querySelectorAll('[data-remote-combo]')) shortcut.disabled = enabled || !session?.keyboard;
       syncDesktopTabs();
     });
@@ -1282,9 +1397,7 @@
       writeSetting('flash.windows.remoteVolume', Number(volume.value));
     });
     mute.addEventListener('click', () => {
-      video.muted = !video.muted;
-      mute.setAttribute('aria-pressed', String(video.muted));
-      writeSetting('flash.windows.remoteMuted', video.muted);
+      if (!mute.disabled) session?.requestHostAudioMute(!session.phase.hostAudioMuted);
     });
     function requestDisplay(index) {
       if (pendingScreenMode || !session?.selectDisplay(index)) {
@@ -1301,6 +1414,7 @@
     }
     $('remote-scale').addEventListener('change', event => {
       $('stage').classList.toggle('actual-size', event.target.value === 'actual');
+      drawAnnotations();
     });
 
     async function toggleMini() {
@@ -1338,11 +1452,14 @@
       });
     }
     function saveScreenshot() {
-      if (!video.videoWidth || video.hidden) return;
+      const capture = video.hidden ? $('remote-canvas') : video;
+      const width = capture.videoWidth || capture.width;
+      const height = capture.videoHeight || capture.height;
+      if (capture.hidden || !width || !height) return;
       const snapshot = document.createElement('canvas');
-      snapshot.width = video.videoWidth;
-      snapshot.height = video.videoHeight;
-      snapshot.getContext('2d').drawImage(video, 0, 0);
+      snapshot.width = width;
+      snapshot.height = height;
+      snapshot.getContext('2d').drawImage(capture, 0, 0);
       snapshot.toBlob(async blob => {
         if (blob) await window.flashNative.saveFile('闪控截图.png', await blob.arrayBuffer()).catch(() => {});
       }, 'image/png');
@@ -1350,6 +1467,7 @@
     $('remote-screenshot').addEventListener('click', saveScreenshot);
 
     function drawAnnotations() {
+      const picture = pictureBounds();
       const width = Math.round(annotation.clientWidth * devicePixelRatio);
       const height = Math.round(annotation.clientHeight * devicePixelRatio);
       if (!width || !height) return;
@@ -1358,11 +1476,21 @@
         annotation.height = height;
       }
       annotationContext.clearRect(0, 0, width, height);
+      if (!picture) return;
+      const left = (picture.left - picture.viewport.left) * devicePixelRatio;
+      const top = (picture.top - picture.viewport.top) * devicePixelRatio;
+      const imageWidth = picture.width * devicePixelRatio;
+      const imageHeight = picture.height * devicePixelRatio;
+      annotationContext.save();
+      annotationContext.beginPath();
+      annotationContext.rect(left, top, imageWidth, imageHeight);
+      annotationContext.clip();
       annotationContext.lineCap = annotationContext.lineJoin = 'round';
       for (const path of strokes) {
         annotationContext.beginPath();
-        annotationContext.moveTo(path[0].x * width, path[0].y * height);
-        for (const point of path) annotationContext.lineTo(point.x * width, point.y * height);
+        annotationContext.moveTo(left + path[0].x * imageWidth, top + path[0].y * imageHeight);
+        for (const point of path) annotationContext.lineTo(left + point.x * imageWidth, top + point.y * imageHeight);
+        if (path.length === 1) annotationContext.lineTo(left + path[0].x * imageWidth + 0.01, top + path[0].y * imageHeight);
         annotationContext.lineWidth = 5 * devicePixelRatio;
         annotationContext.strokeStyle = '#191919';
         annotationContext.stroke();
@@ -1370,40 +1498,81 @@
         annotationContext.strokeStyle = '#ffffff';
         annotationContext.stroke();
       }
+      annotationContext.restore();
     }
     new ResizeObserver(drawAnnotations).observe(annotation);
+    video.addEventListener('resize', drawAnnotations);
+
+    function flushInk() {
+      clearTimeout(annotationTimer);
+      annotationTimer = undefined;
+      drawAnnotations();
+      if (pendingInk.length && session?.sendScreenAnnotation(inkStarted ? 'append' : 'start', pendingInk)) inkStarted = true;
+      pendingInk = [];
+    }
+
+    function addAnnotationPoint(point) {
+      stroke.push(point);
+      if (pendingInk.length === 16) pendingInk[15] = point;
+      else pendingInk.push(point);
+      annotationTimer ??= setTimeout(flushInk, 16);
+    }
+
     function clearAnnotation() {
+      clearTimeout(annotationTimer);
+      annotationTimer = undefined;
+      const pointer = annotationPointer;
+      annotationPointer = undefined;
+      if (pointer !== undefined && annotation.hasPointerCapture(pointer)) annotation.releasePointerCapture(pointer);
+      pendingInk = [];
+      inkStarted = false;
       stroke = undefined;
       strokes.length = 0;
+      session?.sendScreenAnnotation('clear');
       drawAnnotations();
     }
     function toggleAnnotation() {
       annotation.hidden = !annotation.hidden;
       annotateButton.setAttribute('aria-pressed', String(!annotation.hidden));
       $('remote-annotation-clear').hidden = annotation.hidden;
-      if (!annotation.hidden) { $('stage').blur(); showTools(false); drawAnnotations(); }
-      else stroke = undefined;
+      if (!annotation.hidden) { releaseInputs(); $('stage').blur(); showTools(false); drawAnnotations(); }
+      else clearAnnotation();
     }
-    function annotationPoint(event) {
-      const rect = annotation.getBoundingClientRect();
-      return { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height };
+    function annotationPoint(event, insideOnly = false) {
+      const picture = pictureBounds();
+      if (!picture) return null;
+      const x = (event.clientX - picture.left) / picture.width;
+      const y = (event.clientY - picture.top) / picture.height;
+      if (insideOnly && (x < 0 || x > 1 || y < 0 || y > 1)) return null;
+      return { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) };
     }
     annotation.addEventListener('pointerdown', event => {
       event.stopPropagation();
       if (event.button !== 0 || stroke) return;
+      const point = annotationPoint(event, true);
+      if (!point) return;
       if (strokes.length === 60) strokes.shift();
-      stroke = [annotationPoint(event)];
+      annotationPointer = event.pointerId;
+      inkStarted = false;
+      stroke = [];
       strokes.push(stroke);
       annotation.setPointerCapture(event.pointerId);
+      addAnnotationPoint(point);
+      drawAnnotations();
     });
     annotation.addEventListener('pointermove', event => {
       event.stopPropagation();
-      if (!stroke || !annotation.hasPointerCapture(event.pointerId) || stroke.length >= 1500) return;
-      stroke.push(annotationPoint(event));
-      drawAnnotations();
+      if (!stroke || event.pointerId !== annotationPointer || stroke.length >= 1500) return;
+      const point = annotationPoint(event);
+      if (point) addAnnotationPoint(point);
     });
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-      annotation.addEventListener(type, event => { event.stopPropagation(); stroke = undefined; });
+      annotation.addEventListener(type, event => {
+        event.stopPropagation();
+        if (event.pointerId !== annotationPointer) return;
+        flushInk();
+        annotationPointer = stroke = undefined;
+      });
     }
     annotation.addEventListener('wheel', event => event.stopPropagation());
     annotateButton.addEventListener('click', toggleAnnotation);
@@ -1411,7 +1580,7 @@
     const recordButton = $('remote-record');
     recordButton.addEventListener('click', () => {
       if (recording?.state === 'recording') { recording.stop(); return; }
-      if (!video.srcObject || video.hidden || !MediaRecorder.isTypeSupported('video/webm')) return;
+      if (!video.srcObject || (video.hidden && $('remote-canvas').hidden) || !MediaRecorder.isTypeSupported('video/webm')) return;
       const recorder = new MediaRecorder(video.srcObject, { mimeType: 'video/webm', videoBitsPerSecond: 1800000 });
       const chunks = [];
       let bytes = 0;
@@ -1522,6 +1691,10 @@
     }
 
     function displayChanged({ ok, index, error }) {
+      if (ok && Number.isInteger(index) && index !== annotationDisplay) {
+        annotationDisplay = index;
+        clearAnnotation();
+      }
       if (session && displaySelect.options.length !== session.displayCount) {
         displaySelect.replaceChildren(...Array.from({length: session.displayCount}, (_, i) => new Option('显示屏 ' + (i + 1), i)));
       }
@@ -1535,22 +1708,30 @@
     }
 
     return {
-      syncPrivacy, syncScreenModes, displayChanged, showView, showDevices, showSessionStatus, openRemote, closeRemote, requestStop, fileEvent,
+      syncPrivacy, syncScreenModes, syncHostAudioMute, displayChanged, showView, showDevices, showSessionStatus, openRemote, closeRemote, requestStop, fileEvent, clearAnnotation,
       openFiles: showFileDialog,
       allowsIncoming: kind => access[kind] === true,
       showHostDevice() { if (deviceState?.ownId) openDevice(deviceState.ownId); },
       qualityChanged(result) {
         const note = $('remote-quality-note');
         note.hidden = false;
-        note.textContent = result.ok ? `已应用 · 目标 ${result.framerate} fps` : '被控设备无法应用此设置。';
+        note.textContent = result.ok
+          ? (result.framerate > 0 ? `已应用 · 目标 ${result.framerate} fps` : '已应用画质设置。')
+          : '被控设备无法应用此设置。';
         layoutSubmenu();
       },
       screenModeChanged(result) {
         if (!result.mode || pendingScreenMode?.action === result.mode) clearScreenModeRequest();
+        if (result.ok && ['privacy', 'privacy-off', 'monitors-off', 'monitors-on'].includes(result.mode)) clearAnnotation();
         syncPrivacy();
         displayChanged({ ...result, error: result.error || '无法应用显示模式。' });
       },
       virtualDesktopChanged(result) {
+        const index = session?.virtualDesktops?.index;
+        if (index >= 0 && index !== annotationDesktop) {
+          if (annotationDesktop !== undefined) clearAnnotation();
+          annotationDesktop = index;
+        }
         syncDesktopTabs();
         if (result.ok === false) {
           const action = { new: '新建', switch: '切换', close: '关闭' }[result.action];
@@ -1564,6 +1745,7 @@
       connected() {
         if (!session) return;
         syncScreenModes();
+        syncHostAudioMute();
         const current = session;
         const launch = current.quickLaunch;
         if (launch) {

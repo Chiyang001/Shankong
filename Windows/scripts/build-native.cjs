@@ -18,11 +18,14 @@ if (!compiler) {
 mkdirSync(outputDir, { recursive: true });
 for (const name of ['FlashInput', 'FlashClipboard', 'FlashTerminal', 'FlashTerminalViewer', 'FlashDirectSocket', 'FlashDisplay', 'FlashScreen', 'FlashAudio', 'FlashIdentity', 'FlashLogin']) {
   const result = spawnSync(compiler, [
-    '/nologo', '/reference:System.Security.dll', name === 'FlashLogin' ? '/target:winexe' : '/target:exe',
+    '/nologo', '/reference:System.Security.dll', ['FlashLogin', 'FlashClipboard'].includes(name) ? '/target:winexe' : '/target:exe',
     '/platform:anycpu', '/optimize+', '/utf8output', '/warnaserror+',
     ...(name === 'FlashScreen' ? ['/unsafe'] : []),
     `/out:${join(outputDir, name + '.exe')}`, join(nativeDir, name + '.cs'),
     ...(name === 'FlashScreen' ? [join(nativeDir, 'FlashDxgi.cs')] : []),
+    ...(name === 'FlashClipboard' ? ['/reference:Microsoft.CSharp.dll', ...[
+      'FlashVirtualClipboard.cs', 'FlashCopyProgress.cs', 'FlashShellPaste.cs',
+    ].map(file => join(nativeDir, file))] : []),
     ...(name === 'FlashDisplay' ? [join(nativeDir, 'FlashDisplayDriver.cs')] : []),
   ], { stdio: 'inherit', windowsHide: true });
   if (result.error) throw result.error;

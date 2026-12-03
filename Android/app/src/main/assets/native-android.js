@@ -2,6 +2,9 @@
   'use strict';
 
   let bridge;
+  let captureKeyboard = false;
+  let captureAudio = false;
+  const playbackListeners = new Set();
   let allowLoopbackWs = false;
   let nextId = 1;
   const pending = new Map();
@@ -20,6 +23,29 @@
 
   function receive(event) {
     const message = JSON.parse(event.data);
+    if (message.type === 'capture-frame') {
+      try { window.dispatchEvent(new CustomEvent('flash-frame', { detail: message })); }
+      finally { send({ method: 'captureFrameAccepted', session: message.session }); }
+      return;
+    }
+    if (message.type === 'capture-audio') {
+      try {
+        if (playbackListeners.size) {
+          const data = Uint8Array.fromBase64 ? Uint8Array.fromBase64(message.data) :
+            Uint8Array.from(atob(message.data), value => value.charCodeAt(0));
+          for (const listener of playbackListeners) listener(data);
+        }
+      } finally { send({ method: 'captureAudioAccepted', session: message.session }); }
+      return;
+    }
+    if (message.type === 'capture-ended') {
+      window.dispatchEvent(new CustomEvent('flash-capture-ended', { detail: message }));
+      return;
+    }
+    if (message.type === 'viewer-clipboard-text') {
+      window.dispatchEvent(new CustomEvent('flash-viewer-clipboard-text', { detail: message.text }));
+      return;
+    }
     if (message.type === 'appearance') {
       window.dispatchEvent(new CustomEvent('flash-appearance', { detail: { mode: message.mode, dark: message.dark } }));
       return;
@@ -112,9 +138,9 @@
   const readPasteText = () => request('readClipboardText');
   const putClipboardText = (text, stamp) => request('putClipboardText', { text, stamp });
 
-  function setViewerClipboard(enabled) {
+  function setViewerClipboard(enabled, sync = false) {
     if (!enabled) legacyCopy = undefined;
-    void request('setViewerClipboard', { enabled: enabled === true }).catch(() => {});
+    void request('setViewerClipboard', { enabled: enabled === true, sync: sync === true }).catch(() => {});
   }
 
   async function prepareLegacyCopy() {
@@ -141,14 +167,42 @@
     value: Object.freeze({
       platform: 'android',
       capabilities: Object.freeze({
-        host: false,
+        host: true,
         cameraCapture: false,
-        keyboard: false,
+        get keyboard() { return captureKeyboard; },
         clipboardFiles: false,
         clipboardRich: false,
         get allowLoopbackWs() { return allowLoopbackWs; },
       }),
       showRemoteKeyboard: () => request('showRemoteKeyboard'),
+      accessibilityReady: () => request('accessibilityReady'),
+      openAccessibility: () => request('openAccessibility'),
+      async prepareCapture(control, _sameAccount, playbackAudio) {
+        const source = await request('prepareCapture', { control, playbackAudio }, 0);
+        captureKeyboard = source.keyboard === true;
+        captureAudio = source.playbackAudio === true;
+        return source.id;
+      },
+      startSystemAudio: () => captureAudio,
+      stopSystemAudio() {
+        captureAudio = false;
+        if (bridge) send({ method: 'stopCaptureAudio' });
+      },
+      onSystemAudio(listener) {
+        playbackListeners.add(listener);
+        return () => playbackListeners.delete(listener);
+      },
+      setShareState: active => request('setShareState', { active }),
+      stopCapture() {
+        captureKeyboard = false;
+        captureAudio = false;
+        return request('stopCapture');
+      },
+      input(input) { if (bridge) send({ method: 'captureInput', input }); },
+      captureFramePacing(constrained) { if (bridge) send({ method: 'captureFramePacing', constrained }); },
+      showCrashLogs: () => request('showCrashLogs'),
+      getNetworkProxy: () => request('getNetworkProxy'),
+      setNetworkProxy: value => request('setNetworkProxy', { value }),
       setViewerMode: (viewing, immersive) => request('setViewerMode', { viewing, immersive }),
       setTerminalMode: (open) => request('setTerminalMode', { open }),
       setViewerSession: active => { if (!active) setViewerClipboard(false); },
@@ -164,8 +218,9 @@
       setAppearance: mode => request('setAppearance', { mode }),
       copyText: (text) => request('copyText', { text }),
       clipboardState,
-      clipboardSelection: async () => ({ text: await readPasteText() }),
-      clipboardPutText: (_role, text, stamp) => putClipboardText(text, stamp),
+      clipboardSelection: async role => ({ text: await (role === 'host' ? request('copyCaptureText') : readPasteText()) }),
+      clipboardPutText: (role, text, stamp) => role === 'host' ? request('pasteCaptureText', { text }) : putClipboardText(text, stamp),
+      clipboardPasteNative: () => request('pasteCaptureText'),
       prepareLegacyCopy,
       readPasteText,
       receiveClipboard,

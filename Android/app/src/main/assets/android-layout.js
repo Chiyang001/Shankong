@@ -1,4 +1,4 @@
-globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ accounts, toast, setViewOnly, viewerState, sendInput, releaseInputs, inputPoint, pictureBounds, getSession, setViewerVisible }) {
+globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ accounts, toast, setViewOnly, viewerState, sendInput, releaseInputs, inputPoint, pictureBounds, getSession, setViewerVisible, stopConnection }) {
   const $ = id => document.getElementById(id);
   const home = $('home');
   const remote = $('remote');
@@ -70,6 +70,13 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
   let restoring = false;
   let assistHistory = readList(assistHistoryKey).filter(time => Number.isFinite(time) && time > 0 && time <= 8.64e15);
   let sessionName = '';
+  let connectionStatus;
+  let connectionAttempt;
+  const connect = $('android-connect');
+  const connectLabel = $('android-connect-label');
+  const connectDetail = $('android-connect-detail');
+  const cancelConnection = $('android-cancel-connect');
+  const sessionStrip = home.querySelector('.session-strip');
   const collapsed = new Set();
 
   function selectedDevice() {
@@ -124,6 +131,7 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
       if (item.dataset.page === (page === 'detail' ? 'devices' : page)) item.setAttribute('aria-current', 'page');
       else item.removeAttribute('aria-current');
     }
+    renderConnectionStatus();
     window.scrollTo(0, 0);
   }
 
@@ -284,6 +292,29 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     target.append(clear);
   }
 
+  function renderConnectionStatus(entry = selectedDevice()) {
+    const status = activePage === 'detail' && entry?.id === connectionStatus?.deviceId ? connectionStatus : undefined;
+    const connecting = status?.state === 'working';
+    const detail = status?.state === 'error' || status?.title === '等待被控电脑解锁' ? status.detail : '';
+    const available = entry?.canConnect || (entry?.canResume && getSession()?.captureMode);
+    connect.disabled = $('android-watch').disabled = connecting || !available;
+    connect.dataset.state = status?.state ?? '';
+    connectLabel.textContent = status?.state === 'error' ? '连接未完成 · 重试' :
+      connecting ? status.title : '进入桌面';
+    connectLabel.toggleAttribute('data-connecting', connecting);
+    connectDetail.textContent = detail;
+    connectDetail.hidden = !detail;
+    cancelConnection.hidden = !connecting;
+    sessionStrip.hidden = connecting || status?.state === 'error';
+  }
+
+  function setSessionStatus(page, session, title, detail, state) {
+    connectionStatus = page === 'devices' && session?.role === 'controller' &&
+      session.pairing?.type === 'connect-device' && !session.deviceTool
+      ? { deviceId: session.pairing.deviceId, title, detail, state } : undefined;
+    renderConnectionStatus();
+  }
+
   function renderDetail() {
     const entry = selectedDevice();
     if (!entry) {
@@ -292,6 +323,7 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
       if (details?.open) details.close();
       globalThis.FlashAndroidTools?.deviceChanged(null);
       if (activePage === 'detail') showPage('devices');
+      renderConnectionStatus();
       return;
     }
     $('android-detail-title').textContent = entry.name;
@@ -304,8 +336,7 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     favorite.hidden = phone;
     favorite.querySelector('span').textContent = favorites.includes(entry.id) ? '取消收藏' : '收藏设备';
     $('android-rename').disabled = $('android-remove').disabled = Boolean(getSession()) || deviceState.busy;
-    const current = getSession?.();
-    $('android-connect').disabled = $('android-watch').disabled = !entry.canConnect && !(entry.canResume && current.captureMode);
+    renderConnectionStatus(entry);
     globalThis.FlashAndroidTools?.deviceChanged(entry);
   }
 
@@ -319,7 +350,7 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
   });
 
   for (const [id, watch] of [['android-connect', false], ['android-watch', true]]) {
-    $(id).addEventListener('click', () => {
+    $(id).addEventListener('click', async () => {
       const entry = selectedDevice();
       if (!entry) return;
       const current = getSession?.();
@@ -330,9 +361,30 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
       }
       if (!entry.canConnect) return;
       sessionName = entry.name;
-      accounts.connectDevice(entry.id, watch);
+      const attempt = connectionAttempt = new AbortController();
+      const preparing = connectionStatus = { deviceId: entry.id, title: '正在准备连接', state: 'working' };
+      renderConnectionStatus(entry);
+      try {
+        await accounts.connectDevice(entry.id, watch, attempt.signal);
+      } finally {
+        if (connectionAttempt === attempt) connectionAttempt = undefined;
+        if (connectionStatus === preparing) {
+          connectionStatus = attempt.signal.aborted ? undefined : {
+            deviceId: entry.id, detail: '请确认设备在线后重试。', state: 'error',
+          };
+          renderConnectionStatus();
+        }
+      }
     });
   }
+  cancelConnection.addEventListener('click', () => {
+    if (selected && getSession()?.pairing?.deviceId === selected) stopConnection();
+    else if (connectionAttempt) {
+      connectionAttempt.abort();
+      connectionStatus = undefined;
+      renderConnectionStatus();
+    }
+  });
 
   const deviceDialog = $('device-action-dialog');
   const deviceName = $('device-name');
@@ -479,18 +531,14 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     <details class="android-drawer-group" id="android-viewer-safety"><summary>安全与权限</summary>
       <p id="android-session-security"></p>
     </details>
-    <details class="android-drawer-group"><summary>外设</summary>
-      <button id="android-external-input" type="button">使用外接键盘和鼠标 <i class="icon icon-chevron" aria-hidden="true"></i></button>
-    </details>
     <details class="android-drawer-group"><summary>系统快捷操作</summary>
       <button type="button" data-remote-shortcut="desktop">显示桌面</button>
       <button type="button" data-remote-shortcut="windows">显示所有窗口</button>
-      <button type="button" data-remote-shortcut="lock">锁定电脑</button>
     </details>`;
   remote.append(toolHandle, tools, drawer);
   const stop = $('stop-remote');
   const shortcutsByName = {
-    newDesktop: ['MetaLeft', 'ControlLeft', 'KeyD'], desktop: ['MetaLeft', 'KeyD'], windows: ['MetaLeft', 'Tab'], lock: ['MetaLeft', 'KeyL'],
+    newDesktop: ['MetaLeft', 'ControlLeft', 'KeyD'], desktop: ['MetaLeft', 'KeyD'], windows: ['MetaLeft', 'Tab'],
   };
   for (const [action, icon, label] of [['desktop', 'monitor', '显示桌面'], ['windows', 'windows', '所有窗口']]) {
     const button = document.createElement('button');
@@ -592,11 +640,6 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     }
     syncInputSettings();
   });
-  $('android-external-input').addEventListener('click', () => {
-    showDrawer(false);
-    stage.focus({ preventScroll: true });
-  });
-
   const mouse = document.createElement('div');
   mouse.className = 'android-virtual-mouse';
   mouse.hidden = true;
@@ -898,7 +941,7 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     mouseButtons.hidden = !pointerMode;
     $('android-size-setting').hidden = $('android-mouse-reset').hidden = !pointerMode;
     mouseButtons.disabled = touchMouse.disabled = !canPoint;
-    mappingButton.disabled = $('android-external-input').disabled = !canType;
+    mappingButton.disabled = !canType;
     const showMapping = canType && mappingButton.getAttribute('aria-pressed') === 'true';
     mappingEditor.disabled = !showMapping;
     rightClick.hidden = !canPoint || pointerMode || (tabletMode && touch);
@@ -1068,8 +1111,13 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     } else commitText();
   });
   typing.addEventListener('keydown', event => {
-    if (composing || event.isComposing || event.keyCode === 229 ||
-        !['Backspace', 'Delete', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Tab'].includes(event.key)) return;
+    if (composing || event.isComposing || event.keyCode === 229) return;
+    if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.code === 'KeyC') {
+      event.preventDefault();
+      if (!event.repeat) sendKeys(['ControlLeft', 'KeyC']);
+      return;
+    }
+    if (!['Backspace', 'Delete', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Tab'].includes(event.key)) return;
     event.preventDefault();
     sendKeys([event.key]);
   });
@@ -1128,12 +1176,17 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     ['大小写锁定', ['CapsLock']], ['复制', ['ControlLeft', 'KeyC']], ['粘贴', ['ControlLeft', 'KeyV']],
     ['剪切', ['ControlLeft', 'KeyX']], ['全选', ['ControlLeft', 'KeyA']], ['撤销', ['ControlLeft', 'KeyZ']],
     ['保存', ['ControlLeft', 'KeyS']], ['开始', ['MetaLeft']], ['显示桌面', shortcutsByName.desktop],
-    ['切换窗口', shortcutsByName.windows], ['锁定屏幕', shortcutsByName.lock],
+    ['切换窗口', shortcutsByName.windows],
   ].map(([label, codes]) => makeKey(label, codes)).concat(existingKeys);
   const shortcutStorage = 'flash.android.shortcutOrder';
   let shortcutOrder = shortcutButtons.map((_, index) => index);
   try {
-    const saved = JSON.parse(localStorage.getItem(shortcutStorage));
+    let saved = JSON.parse(localStorage.getItem(shortcutStorage));
+    if (Array.isArray(saved) && saved.length === shortcutOrder.length + 1) {
+      const removedLockIndex = shortcutButtons.length - existingKeys.length;
+      saved = saved.filter(index => index !== removedLockIndex)
+        .map(index => index > removedLockIndex ? index - 1 : index);
+    }
     if (Array.isArray(saved) && saved.length === shortcutOrder.length && shortcutOrder.every(index => saved.includes(index))) {
       shortcutOrder = saved;
     }
@@ -1326,6 +1379,7 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     releaseInputs, inputPoint, imageBounds: zoom.imageBounds });
   renderGroups();
   return {
+    setSessionStatus,
     imageBounds: zoom.imageBounds,
     resetZoom: zoom.reset,
     resetInput() { zoom.cancel(); clearAndroidTouches(); mapping.release(); clearModifiers(); },

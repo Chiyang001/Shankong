@@ -99,7 +99,7 @@ static void toNv12(const BYTE* src, BYTE* dst, int width, int height, bool rgb) 
     }
 }
 
-static void encode(int width, int height, int fps, int bitrate, const std::string& format) {
+static void encode(int width, int height, int fps, int bitrate, const std::string& format, bool lowLatency) {
     auto output = videoType(MFVideoFormat_HEVC, width, height, fps);
     CHECK(output->SetUINT32(MF_MT_AVG_BITRATE, bitrate));
     CHECK(output->SetUINT32(MF_MT_MPEG2_PROFILE, 1)); // HEVC Main, 8-bit 4:2:0.
@@ -117,6 +117,9 @@ static void encode(int width, int height, int fps, int bitrate, const std::strin
     CHECK(MFCreateAttributes(&options, 3));
     CHECK(options->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE));
     CHECK(options->SetUINT32(CODECAPI_AVLowLatencyMode, TRUE));
+    if (lowLatency) {
+        CHECK(options->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE));
+    }
     ComPtr<IMFSinkWriter> writer;
     CHECK(MFCreateSinkWriterFromMediaSink(sink.Get(), options.Get(), &writer));
     ComPtr<IMFAttributes> encoder;
@@ -152,7 +155,8 @@ static void encode(int width, int height, int fps, int bitrate, const std::strin
 }
 
 int main(int argc, char** argv) {
-    if (argc != 6) return 2;
+    const bool lowLatency = argc == 7 && std::string(argv[6]) == "low-latency";
+    if (argc != 6 && !lowLatency) return 2;
     std::string format = argv[5];
     if (format != "I420" && format != "NV12" && format != "RGBX") return 2;
     int w = atoi(argv[1]), h = atoi(argv[2]), fps = atoi(argv[3]), bitrate = atoi(argv[4]);
@@ -163,7 +167,7 @@ int main(int argc, char** argv) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
     if (FAILED(MFStartup(MF_VERSION))) { CoUninitialize(); return 1; }
     int result = 0;
-    try { encode(w, h, fps, bitrate, format); } catch (HRESULT) { result = 1; }
+    try { encode(w, h, fps, bitrate, format, lowLatency); } catch (HRESULT) { result = 1; }
     MFShutdown();
     CoUninitialize();
     return result;

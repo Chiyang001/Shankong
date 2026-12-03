@@ -1,6 +1,12 @@
 # 闪控 Windows 客户端
 
-Windows 客户端可以连接其他 Windows 电脑，也可以向 Windows 或 Android 客户端共享屏幕。会话使用 WebRTC P2P 直连，直连失败时客户端会结束连接并提示。
+Windows 客户端可以连接同账号的在线 Windows 电脑和 Android 手机。点击设备的整块屏幕预览即可发起连接。Android 需要确认系统屏幕共享授权，启用「闪控远程触控」后可接受点按和滑动。跨账号的临时协助使用邀请码。画面与操作使用 WebRTC P2P 直连。
+
+开启「登录 Windows 时启动」后，闪控登录时在系统托盘运行。点击托盘图标或再次打开闪控即可显示主窗口。
+
+在「设置 → 安全」可以调整主控会话的无操作断开时间，以及被控时的右下角会话提醒。关闭提醒后，系统托盘仍显示会话状态并提供停止共享的入口。同账号远控时可在工具栏的「安全与权限」停用实体显示器，该功能需要被控电脑的 x64 虚拟显示驱动。
+
+HTTP 或 SOCKS5 代理可在「设置 → 网络」配置，用于登录与信令。「设置 → 常规」可在资源管理器打开崩溃日志目录。
 
 ## 使用
 
@@ -35,7 +41,7 @@ x64 和 ARM64 便携目录分别生成在 `dist/FlashRemote-win32-x64` 和 `dist
 npm.cmd run package:installer
 ```
 
-安装程序生成在 `dist/闪控-0.1.1-x64-安装程序.exe`。打包时会校验驱动原包的 SHA-256。
+安装程序生成在 `dist/闪控-1.0.0-PreUltra-x64-安装程序.exe`。打包时会校验驱动原包的 SHA-256。
 
 构建时可用 `SHANKONG_SIGNAL_URL` 指定预设的 WSS 信令地址。`SHANKONG_SIGNAL_CONNECT_HOST` 可选，用于同一服务的直连地址，客户端仍按原 WSS 域名验证 TLS。源码构建默认由用户在客户端填写连接地址。
 
@@ -50,4 +56,4 @@ Windows 客户端面向 64 位 Windows 10 和 Windows 11，提供 x64 与 ARM64 
 
 超级屏和虚拟屏共用 Amyuni Technologies 的 USB Mobile Monitor Virtual Display 驱动，适用于 x64 Windows 被控端。x64 安装程序内置官方原包，可离线完成驱动安装。安装器会复用已正常运行的驱动。如果 Windows 要求重启，重启后即可使用这两种模式。x64 便携版需系统已安装该驱动，ARM64 被控端暂不支持这两种模式。厂商许可随包保存在 `resources/usbmmidd_v2/License.txt`。[Amyuni 官方驱动原包](https://www.amyuni.com/downloads/usbmmidd_v2.zip)
 
-每个会话可创建一块扩展屏。超级屏仅输出至该虚拟屏，断开后恢复先前的显示配置。隐私屏保支持本机 Ctrl + Alt + Shift + F12 结束共享。
+每个会话可创建一块扩展屏。首次创建该会话的虚拟屏时，请在被控电脑上确认 Windows 的管理员权限请求。超级屏仅输出至该虚拟屏，断开后恢复先前的显示配置。隐私屏保支持本机 Ctrl + Alt + Shift + F12 结束共享。

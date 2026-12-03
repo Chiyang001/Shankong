@@ -13,8 +13,8 @@ internal static class FlashLogin
         {
             using (Process.Start(new ProcessStartInfo(Path.Combine(directory, "FlashRemote.exe"))
             {
+                Arguments = "--shankong-start-at-login",
                 UseShellExecute = true,
-                Verb = "runas",
                 WorkingDirectory = directory
             })) { }
             return 0;

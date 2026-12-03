@@ -14,8 +14,8 @@ android {
         applicationId 'app.shankong.remote'
         minSdk 26
         targetSdk 36
-        versionCode 4
-        versionName '0.1.2'
+        versionCode 6
+        versionName '1.0.0-PreUltra'
         buildConfigField 'String', 'SIGNAL_URL', groovy.json.JsonOutput.toJson(signalUrl.get())
         buildConfigField 'String', 'SIGNAL_CONNECT_HOST', groovy.json.JsonOutput.toJson(signalConnectHost.get())
     }
@@ -35,7 +35,7 @@ def sharedClient = rootProject.file('../Windows/client')
 def sharedAssets = tasks.register('syncSharedClient', Sync) {
     from(rootProject.file('../LICENSE'))
     from(sharedClient) {
-        include 'app.js', 'account.js', 'crypto.js', 'hevc.js', 'session.js', 'transfer.js', 'clipboard.js', 'terminal.js', 'assist-code.js', 'assist-code.css', 'logo.png', 'developer-logo.png', 'about.css'
+        include 'app.js', 'account.js', 'crypto.js', 'hevc.js', 'session.js', 'transfer.js', 'clipboard.js', 'terminal.js', 'assist-code.js', 'assist-code.css', 'connection-status.css', 'logo.png', 'developer-logo.png', 'about.css'
     }
     into layout.buildDirectory.dir('generated/shankongClient')
     doFirst {

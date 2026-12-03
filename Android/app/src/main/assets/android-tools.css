@@ -1,4 +1,5 @@
 .android-windows-home { margin-top: 12px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.android-desktop-entry { position: relative; }
 .android-desktop-preview { position: relative; width: 100%; min-height: 144px; display: grid; place-items: center; align-content: center; gap: 9px; overflow: hidden; padding: 22px; border: 0; background: linear-gradient(145deg, var(--symbol-surface), var(--surface-muted)); color: var(--ink); }
 .android-preview-symbol, .android-launch-symbol { display: grid; place-items: center; color: var(--symbol-ink); }
 .android-preview-symbol { width: 58px; height: 58px; border: 1px solid var(--symbol-border); border-radius: 19px; background: var(--surface); }
@@ -8,7 +9,19 @@
 .android-desktop-preview:has(img:not([hidden])) { justify-items: start; align-content: end; min-height: 170px; color: #fff; }
 .android-desktop-preview:has(img:not([hidden]))::after { position: absolute; content: ""; inset: 42% 0 0; background: linear-gradient(transparent, #000c); }
 .android-desktop-preview:has(img:not([hidden])) .android-preview-symbol { display: none; }
-.android-desktop-preview strong { position: relative; z-index: 1; font-size: 17px; }
+.android-preview-copy { position: relative; z-index: 1; display: grid; gap: 4px; text-align: inherit; overflow-wrap: anywhere; }
+.android-preview-copy strong { font-size: 17px; }
+.android-preview-copy small { font-size: 13px; }
+.android-desktop-preview[data-state="working"]:disabled { opacity: 1; }
+.android-desktop-preview {
+  --connection-shine: light-dark(#79551f, white);
+  --connection-shine-base: light-dark(currentColor, #c9c9c9);
+}
+.android-desktop-preview:has(img:not([hidden])) {
+  --connection-shine: white;
+  --connection-shine-base: #c9c9c9;
+}
+.android-cancel-connect { position: absolute; z-index: 2; top: 8px; right: 8px; min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); background: var(--surface); font-size: 13px; }
 .android-device-launchers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 5px; border-top: 1px solid var(--line); }
 .android-device-launchers button { display: grid; justify-items: center; align-content: center; justify-content: center; gap: 5px; min-height: 68px; padding: 5px 0; font-size: 12px; font-weight: 580; border: 0; border-radius: 16px; background: transparent; }
 .android-launch-symbol { width: 34px; height: 34px; border-radius: 12px; background: var(--symbol-surface); }

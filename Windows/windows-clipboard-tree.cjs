@@ -8,7 +8,6 @@ const MAX_ROOTS = 16;
 const MAX_ENTRIES = 10000;
 const MAX_DEPTH = 64;
 const MAX_MANIFEST = 4 * 1024 * 1024;
-const MAX_FILE_BYTES = 1024 ** 3;
 
 const validPart = part => typeof part === 'string' && part.length > 0 && part.length <= 255 &&
   !/[<>:"/\\|?*\u0000-\u001f\u007f]|[. ]$/.test(part) &&
@@ -38,7 +37,7 @@ async function buildTree(paths, requireActive) {
     manifest.push(wire);
     if (info.isFile()) {
       size += info.size;
-      if (size > MAX_FILE_BYTES) throw new Error('单次剪贴板文件传输最多 1 GB。');
+      if (!Number.isSafeInteger(size)) throw new Error('文件总大小超出可表示范围。');
       files.push({ ...item, path, actual, ino: info.ino, dev: info.dev, mtime: info.mtimeMs });
       return;
     }
@@ -60,7 +59,7 @@ async function buildTree(paths, requireActive) {
 function decodeTree(bytes, fileBytes) {
   const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   if (!Array.isArray(data) || !data.length || data.length > MAX_ENTRIES ||
-      !Number.isInteger(fileBytes) || fileBytes < 0 || fileBytes > MAX_FILE_BYTES) throw new Error('目录清单无效。');
+      !Number.isSafeInteger(fileBytes) || fileBytes < 0) throw new Error('目录清单无效。');
   const seen = new Map();
   const roots = [];
   let total = 0;
@@ -70,7 +69,7 @@ function decodeTree(bytes, fileBytes) {
     const [root, parts, size] = item;
     if (!Number.isInteger(root) || root < 0 || root >= MAX_ROOTS || !Array.isArray(parts) || !parts.length ||
         parts.length > MAX_DEPTH || !parts.every(validPart) || parts.join('\\').length > 1024 ||
-        (size !== null && (!Number.isSafeInteger(size) || size < 0 || size > MAX_FILE_BYTES))) throw new Error('目录清单无效。');
+        (size !== null && (!Number.isSafeInteger(size) || size < 0))) throw new Error('目录清单无效。');
     const path = root + '\\' + parts.join('\\');
     const folded = path.toUpperCase();
     if (seen.has(folded)) throw new Error('目录清单包含重复的文件名。');
@@ -85,10 +84,10 @@ function decodeTree(bytes, fileBytes) {
     seen.set(folded, { path, size });
     entries.push({ root, parts, size });
     total += size ?? 0;
-    if (total > fileBytes) throw new Error('目录清单大小无效。');
+    if (!Number.isSafeInteger(total) || total > fileBytes) throw new Error('目录清单大小无效。');
   }
   if (total !== fileBytes) throw new Error('目录清单大小无效。');
   return { roots, entries };
 }
 
-module.exports = { buildTree, decodeTree, samePath, MAX_ROOTS, MAX_MANIFEST, MAX_FILE_BYTES };
+module.exports = { buildTree, decodeTree, samePath, MAX_ROOTS, MAX_MANIFEST };

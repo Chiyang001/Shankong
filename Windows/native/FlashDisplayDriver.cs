@@ -158,10 +158,7 @@ internal static class FlashDisplayDriver
 
     public static int Install()
     {
-        using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
-        {
-            if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return InstallFailed;
-        }
+        if (!IsAdministrator()) return InstallFailed;
 
         string tool = BundledTool();
         if (!File.Exists(tool)) return InstallFailed;
@@ -195,5 +192,13 @@ internal static class FlashDisplayDriver
         }
         catch (Win32Exception error) { Console.Error.WriteLine(error.Message); return InstallFailed; }
         catch (UnauthorizedAccessException error) { Console.Error.WriteLine(error.Message); return InstallFailed; }
+    }
+
+    public static bool IsAdministrator()
+    {
+        using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+        {
+            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        }
     }
 }

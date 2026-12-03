@@ -176,7 +176,9 @@ test('verifies account codes and isolates device discovery and signaling by acco
   const details = { cpu: 'Example processor', network: 'Example NIC', memoryMb: 8192, mac: '58:01:02:03:04:05',
     apps: [{ id: Buffer.alloc(16, 45).toString('base64url'), name: 'Photo Editor' }] };
   assert.equal((await call('register-device', { token: owner, ...device, platform: 'android' })).code, 'INVALID_DEVICE');
-  assert.equal((await call('register-device', { token: owner, ...phone })).type, 'account-result');
+  const registeredPhone = await call('register-device', { token: owner, ...phone });
+  assert.equal(registeredPhone.type, 'account-result');
+  assert.equal(registeredPhone.androidHost, true);
   assert.equal((await call('register-device', { token: owner, ...phone,
     details: { ...details, ...phoneDetails, model: ' Example Phone\u0000 ', serial: 'private', ip: '192.0.2.3' }
   })).type, 'account-result');
@@ -212,6 +214,26 @@ test('verifies account codes and isolates device discovery and signaling by acco
 
   const payload = { type: 'connect-device', deviceId, id, proof, publicKey, iv: 'A'.repeat(16), data: 'B'.repeat(68) };
   assert.equal((await ask(await connect(url), { ...payload, deviceId: reinstalled.id, token: owner })).code, 'DEVICE_OFFLINE');
+  const listenPhone = { type: 'listen-device', deviceId: reinstalled.id, androidHost: true };
+  assert.equal((await ask(await connect(url), { ...listenPhone, token: other })).code, 'DEVICE_NOT_FOUND');
+  const phoneListener = await connect(url);
+  assert.equal((await ask(phoneListener, { ...listenPhone, token: owner })).type, 'device-listening');
+  const onlinePhone = (await call('devices', { token: owner, includeControllers: true })).devices.find(item => item.id === reinstalled.id);
+  assert.equal(onlinePhone.online, true);
+  assert.equal((await ask(await connect(url), { ...payload, deviceId: reinstalled.id, token: other })).code, 'DEVICE_OFFLINE');
+  const phoneController = await connect(url);
+  const phoneJoined = receive(phoneController);
+  const phoneRequest = await askAndReceive(phoneController, phoneListener, { ...payload, id: 'B'.repeat(12), deviceId: reinstalled.id, token: owner });
+  assert.equal(phoneRequest.type, 'device-request');
+  const phoneHost = await connect(url);
+  assert.equal((await ask(phoneHost, { type: 'accept-device', requestId: phoneRequest.requestId, proof, token: owner })).type, 'created');
+  assert.equal((await phoneJoined).type, 'joined');
+  assert.equal((await call('devices', { token: owner, includeControllers: true })).devices.find(item => item.id === reinstalled.id).busy, true);
+  const removedPhone = [receive(phoneListener), receive(phoneHost), receive(phoneController)];
+  assert.equal((await call('remove-device', { token: owner, deviceId: reinstalled.id })).type, 'account-result');
+  assert.deepEqual((await Promise.all(removedPhone)).map(reply => reply.code), ['DEVICE_REMOVED', 'DEVICE_REMOVED', 'DEVICE_REMOVED']);
+  assert.equal((await ask(await connect(url), { ...listenPhone, token: owner })).code, 'DEVICE_REMOVED');
+
   assert.equal((await ask(await connect(url), { ...payload, token: other })).code, 'DEVICE_OFFLINE');
   const controller = await connect(url);
   const joined = receive(controller);

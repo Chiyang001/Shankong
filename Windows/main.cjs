@@ -1,23 +1,29 @@
 'use strict';
 
 const { app, BrowserWindow, clipboard, globalShortcut, dialog, ipcMain, Menu,
-  nativeTheme, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray } = require('electron');
-const { spawn } = require('node:child_process');
+  nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, sharedTexture, shell, Tray } = require('electron');
+const crashLog = require('./windows-crash-log.cjs').createCrashLog(app);
+process.on('uncaughtExceptionMonitor', error => crashLog.record('Electron main process', error));
+const { execFile, spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const { createSocket } = require('node:dgram');
 const { existsSync, readFileSync } = require('node:fs');
-const { readFile, writeFile, rename } = require('node:fs/promises');
+const { readFile, writeFile, rename, stat, unlink } = require('node:fs/promises');
 const { hostname } = require('node:os');
 const { basename, join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { createHostDetails } = require('./windows-host-details.cjs');
 const { createRemoteTools } = require('./windows-remote-tools.cjs');
+const { createScreenAnnotation } = require('./windows-screen-annotation.cjs');
 const { configureSignalingRoute, stunFallbackUrls } = require('./windows-signaling-route.cjs');
 
 const appUrl = 'flash://app/index.html';
 const { lanPaths } = require('./windows-lan-route.cjs');
+const { remoteDesktopOffer, resolveRemoteDesktop, openRemoteDesktop } = require('./windows-remote-desktop.cjs');
 // ICE addresses are exchanged inside the authenticated, encrypted session.
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
+// FlashRemote presents interactive video. Ask the bundled WebRTC receiver to favor fresh frames.
+app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:120/');
 // Screen sharing and device presence run in this renderer even with the host minimized.
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
@@ -33,6 +39,10 @@ const appPermissions = new Set(['fullscreen', 'local-network', 'local-network-ac
 let window;
 let generation = 0;
 const curtains = new Map();
+const privacyBackgroundMaxBytes = 32 * 1024 * 1024;
+const privacyBackgroundPath = () => join(app.getPath('userData'), 'privacy-background.jpg');
+let privacyBackground;
+let changingPrivacyBackground = false;
 let virtualId;
 let changingScreens = false;
 let settleDisplaysUntil = 0;
@@ -54,11 +64,16 @@ async function restoreTopology() {
 }
 function displayGuard(args) {
   const helper = app.isPackaged ? join(process.resourcesPath, 'FlashDisplay.exe') : join(__dirname, 'native', 'bin', 'FlashDisplay.exe');
+  const startsVirtualMonitor = args[0] === '--monitor';
   const child = spawn(helper, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
   child.stdin.on('error', () => {});
   const finished = new Promise(resolve => child.once('close', resolve));
   const ready = new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('显示模式切换超时')), 8000);
+    const timeout = setTimeout(() => {
+      const error = new Error(startsVirtualMonitor ? '虚拟屏启动超时，请在被控电脑上确认管理员权限请求' : '显示模式切换超时');
+      if (startsVirtualMonitor) error.code = 'DISPLAY_ELEVATION';
+      reject(error);
+    }, startsVirtualMonitor ? 45000 : 8000);
     child.once('error', reject);
     let output = '';
     child.stdout.on('data', chunk => {
@@ -67,16 +82,18 @@ function displayGuard(args) {
     });
     finished.then(code => {
       clearTimeout(timeout);
-      const error = new Error('显示驱动未响应');
+      const error = new Error(code === 1223 ? '已取消被控电脑上的管理员权限请求' : '显示驱动未响应');
       if (code === 4) error.code = 'ENOENT';
+      if (code === 1223) error.code = 'DISPLAY_ELEVATION';
       reject(error);
     });
   });
   return { child, finished, ready };
 }
-async function enterSuper(valid) {
+async function enterSuper(valid, kind) {
   if (topologyGuard) return;
-  const guard = topologyGuard = displayGuard([]);
+  const guard = topologyGuard = displayGuard(kind === 'monitors-off' ? ['--isolate'] : []);
+  guard.kind = kind;
   try {
     await guard.ready;
     for (let i = 0; i < 30 && orderedDisplays().length !== 1 && valid(); i++) await new Promise(resolve => setTimeout(resolve, 100));
@@ -105,8 +122,32 @@ function clearCurtains(keepExitShortcut = false) {
   if (app.isReady() && !keepExitShortcut) globalShortcut.unregister('Control+Alt+Shift+F12');
 }
 async function coverDisplays() {
+  screenAnnotation.clear();
   clearCurtains();
   if (!globalShortcut.register('Control+Alt+Shift+F12', stopLocally)) throw new Error('本机退出快捷键已被占用');
+  const page = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #101010; color: #ddd;
+        font: 17px system-ui; text-align: center; }
+      p { margin: 0 0 12px; }
+      small { color: #bbb; }
+      img { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+      main { position: relative; }
+      .custom main { position: fixed; inset: auto 16px 28px; justify-self: center; padding: 10px 18px;
+        border-radius: 8px; background: #101010e0; }
+      .custom p { margin-bottom: 4px; }
+    </style>
+    <body><img hidden alt="" id="background"><main><p>闪控 · 隐私屏保</p>
+    <small>本机按 Ctrl + Alt + Shift + F12 结束共享</small></main></body></html>`;
+  // Keep the generated image out of the navigation URL so it can exceed Chromium's URL length limit.
+  const imageScript = privacyBackground && `(async () => {
+    const image = document.getElementById('background');
+    image.src = ${JSON.stringify('data:image/jpeg;base64,' + privacyBackground.toString('base64'))};
+    await image.decode();
+    image.hidden = false;
+    document.body.classList.add('custom');
+  })()`;
   try {
     for (const display of orderedDisplays().filter(d => d.id !== virtualId)) {
       const curtain = new BrowserWindow({ ...display.bounds, show: false, frame: false, focusable: false,
@@ -116,10 +157,10 @@ async function coverDisplays() {
       curtain.setContentProtection(true);
       curtain.setAlwaysOnTop(true, 'screen-saver');
       curtain.setBounds(display.bounds);
-      const page = '<meta charset=utf-8><style>body{background:#101010;color:#ddd;font:17px system-ui;display:grid;place-content:center;height:95vh;text-align:center}small{color:#aaa}</style><p>闪控 · 隐私屏保</p><small>本机按 Ctrl + Alt + Shift + F12 结束共享</small>';
       await curtain.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page));
       if (curtain.isDestroyed()) throw new Error('共享已结束');
       curtain.showInactive();
+      if (imageScript) void curtain.webContents.executeJavaScript(imageScript).catch(() => {});
     }
   } catch (error) { clearCurtains(); throw error; }
 }
@@ -144,12 +185,17 @@ async function createVirtualDisplay(valid) {
 }
 const { createScreenReader } = require('./windows-screen-reader.cjs');
 const { createHevcEncoder } = require('./windows-hevc.cjs');
+const { createGpuCapture } = require('./windows-gpu-capture.cjs');
+const gpuCapture = typeof sharedTexture?.importSharedTexture === 'function' &&
+  typeof sharedTexture?.sendSharedTexture === 'function' ? createGpuCapture(sharedTexture, join(
+    app.isPackaged ? process.resourcesPath : join(__dirname, 'native', 'bin', process.arch), 'FlashScreenGpu.exe')) : undefined;
 let hevcEncoder;
 function stopHevcEncoder() {
   hevcEncoder?.worker.close();
   hevcEncoder = undefined;
 }
 const screenReaders = new Map();
+const screenAnnotation = createScreenAnnotation();
 let capturedSource;
 let captureGrant;
 let audioProcess;
@@ -157,6 +203,9 @@ let approved = false;
 let accountCapture = false;
 let lockEligible = false;
 let connectingCapture = false;
+let hostViewOnly = true;
+let hostWindowPreviousState;
+let keepHostWindowHidden = false;
 let displayId;
 let displayChange;
 let pointerBounds;
@@ -176,9 +225,14 @@ let confirmedWindowClose = false;
 let clipboardTransfers;
 let sleepBlocker;
 let closeSignalingRoute;
-const preferences = { launchAtLogin: false, keepAwake: true, closeAction: 'exit', allowPower: false, lockAfterRemote: false, privacyOnConnect: false, downloadDirectory: '' };
+const preferences = { launchAtLogin: false, keepAwake: true, closeAction: 'exit', allowPower: false,
+  lockAfterRemote: false, privacyOnConnect: false, showSessionPopup: true, networkProxy: '', downloadDirectory: '' };
+const loginArgument = '--shankong-start-at-login';
+const startedAtLogin = process.argv.includes(loginArgument);
+let startInTray = startedAtLogin;
 const loginLauncher = join(process.resourcesPath, 'FlashLogin.exe');
-const loginItemOptions = app.isPackaged && existsSync(loginLauncher) ? { path: loginLauncher } : {};
+const loginLauncherOptions = app.isPackaged && existsSync(loginLauncher) ? { path: loginLauncher } : {};
+const loginItemOptions = { ...loginLauncherOptions, args: [loginArgument] };
 const signalingConfigPath = join(__dirname, 'signaling-endpoint.json');
 const signalingConfig = app.isPackaged && existsSync(signalingConfigPath)
   ? JSON.parse(readFileSync(signalingConfigPath, 'utf8'))
@@ -233,6 +287,7 @@ function stopAudio() {
 function closeScreenReader(sourceId) {
   screenReaders.get(sourceId)?.reader.close();
   screenReaders.delete(sourceId);
+  gpuCapture?.close(sourceId);
 }
 
 function openScreenReader(bounds) {
@@ -249,15 +304,21 @@ function screenCaptureBounds(display, maxWidth, maxHeight) {
 }
 
 function stopCapture(reason) {
+  screenAnnotation.clear();
   stopHevcEncoder();
   stopAudio();
+  gpuCapture?.closeAll();
   for (const sourceId of screenReaders.keys()) closeScreenReader(sourceId);
   capturedSource = undefined;
   const hadCapture = approved;
   const shouldLock = approved && lockEligible && preferences.lockAfterRemote;
   clipboardTransfers?.closeScope('host:' + generation);
   const notice = remoteNotice;
+  const previousWindowState = hostWindowPreviousState;
+  const wasControlled = keepHostWindowHidden;
   remoteNotice = undefined;
+  hostWindowPreviousState = undefined;
+  keepHostWindowHidden = false;
   if (notice && !notice.isDestroyed()) notice.destroy();
   generation += 1;
   clearCurtains();
@@ -288,7 +349,13 @@ function stopCapture(reason) {
   updateTray();
   if (window && !window.isDestroyed()) {
     window.setTitle('闪控');
-    if (notice && !quitting) showWindow();
+    if (!quitting) {
+      if (previousWindowState === 'visible' || (!wasControlled && notice)) showWindow();
+      else if (previousWindowState === 'minimized') {
+        window.showInactive();
+        window.minimize();
+      }
+    }
     const contents = window.webContents;
     if (reason && !contents.isDestroyed()) {
       contents.send('capture:stopped', reason);
@@ -308,10 +375,20 @@ function stopLocally() {
 }
 
 function showWindow() {
-  if (window && !window.isDestroyed()) {
-    if (window?.isMinimized()) window.restore();
+  if (!keepHostWindowHidden && window && !window.isDestroyed()) {
+    if (window.isMinimized()) window.restore();
     window.show();
   }
+}
+
+function hideHostWindow(forControl = false) {
+  if (!window || window.isDestroyed()) return;
+  hostWindowPreviousState ??= window.isMinimized() ? 'minimized' : window.isVisible() ? 'visible' : 'hidden';
+  if (forControl && !keepHostWindowHidden) {
+    keepHostWindowHidden = true;
+    updateTray();
+  }
+  window.hide();
 }
 
 function positionRemoteNotice(notice) {
@@ -321,6 +398,7 @@ function positionRemoteNotice(notice) {
 }
 
 function showRemoteNotice(name, mode) {
+  if (!preferences.showSessionPopup) return;
   const peer = typeof name === 'string' ? name.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 80) : '';
   const details = new URLSearchParams({ peer: peer || '远程设备', mode, started: String(Date.now()) });
   const notice = new BrowserWindow({
@@ -343,11 +421,10 @@ function showRemoteNotice(name, mode) {
   void notice.loadURL('flash://app/remote-notice.html#' + details).catch(() => {
     if (!notice.isDestroyed()) notice.destroy();
   });
-  window.hide();
 }
 
 function updateTray() {
-  if (!approved && preferences.closeAction === 'exit') {
+  if (!startedAtLogin && !approved && preferences.closeAction === 'exit') {
     tray?.destroy();
     tray = undefined;
     return;
@@ -357,7 +434,7 @@ function updateTray() {
     tray.on('click', showWindow);
   }
   tray.setToolTip(approved ? '闪控正在共享屏幕' : '闪控');
-  const entries = [{ label: '打开闪控', click: showWindow }];
+  const entries = [{ label: '打开闪控', enabled: !keepHostWindowHidden, click: showWindow }];
   if (approved) entries.push({ label: '立即结束共享', click: stopLocally });
   entries.push({ label: '退出闪控', click: () => app.quit() });
   tray.setContextMenu(Menu.buildFromTemplate(entries));
@@ -375,10 +452,33 @@ function applyKeepAwake() {
 
 function preferencesPath() { return join(app.getPath('userData'), 'windows-settings.json'); }
 
+function validNetworkProxy(value) {
+  if (value === '' || value === 'direct') return true;
+  if (typeof value !== 'string' || !/^(?:http|socks5):\/\/(?:[\w.-]+|\[[\da-f:]+\]):[0-9]{1,5}$/i.test(value)) return false;
+  const port = Number(value.slice(value.lastIndexOf(':') + 1));
+  return port >= 1 && port <= 65535;
+}
+
+async function applyNetworkProxy(value) {
+  const network = session.defaultSession;
+  const previous = closeSignalingRoute;
+  if (!value) {
+    await network.setProxy({ mode: 'system' });
+    const nativeDir = app.isPackaged ? process.resourcesPath : join(__dirname, 'native', 'bin');
+    closeSignalingRoute = await configureSignalingRoute(network, join(nativeDir, 'FlashDirectSocket.exe'), signalingConfig);
+  } else {
+    await network.setProxy(value === 'direct' ? { mode: 'direct' } : { mode: 'fixed_servers', proxyRules: value });
+    closeSignalingRoute = undefined;
+  }
+  previous?.();
+  await network.closeAllConnections();
+}
+
 function getPreferences() {
   return { ...preferences, launchAtLoginSupported: app.isPackaged,
     launchAtLogin: app.isPackaged && app.getLoginItemSettings(loginItemOptions).openAtLogin,
-    downloadDirectory: preferences.downloadDirectory || app.getPath('downloads') };
+    downloadDirectory: preferences.downloadDirectory || app.getPath('downloads'),
+    customPrivacyBackground: Boolean(privacyBackground) };
 }
 
 function updatePreference(name, value) {
@@ -387,6 +487,7 @@ function updatePreference(name, value) {
     await writeFile(preferencesPath() + '.tmp', JSON.stringify(next), 'utf8');
     await rename(preferencesPath() + '.tmp', preferencesPath());
     preferences[name] = value;
+    if (name === 'showSessionPopup' && !value && remoteNotice && !remoteNotice.isDestroyed()) remoteNotice.destroy();
     applyKeepAwake();
     updateTray();
     return getPreferences();
@@ -420,9 +521,12 @@ function sendWakePacket(mac) {
 }
 
 function prepareCapture(event, control, sameAccount) {
-  if (!ownsEvent(event) || approved || captureGrant || displayOperation || displayCleanup ||
-      powerMonitor.getSystemIdleState(1) === 'locked') {
+  if (!ownsEvent(event) || approved || captureGrant || displayOperation || displayCleanup || changingPrivacyBackground) {
     throw new Error('当前无法共享本机屏幕。');
+  }
+  if (powerMonitor.getSystemIdleState(1) === 'locked') {
+    if (sameAccount === true) return null;
+    throw new Error('请先在被控电脑上解锁 Windows。');
   }
 
   generation += 1;
@@ -430,6 +534,12 @@ function prepareCapture(event, control, sameAccount) {
   const source = `display:${id}`;
   captureGrant = { displayId: id, source, control: control === true, sameAccount: sameAccount === true, expires: Date.now() + 8000 };
   return source;
+}
+
+function captureDisplayId(sourceId) {
+  const grant = captureGrant || displayChange;
+  if (grant?.expires > Date.now() && grant.source === sourceId) return grant.displayId;
+  if (approved && capturedSource === sourceId) return displayId;
 }
 
 function orderedDisplays() {
@@ -441,7 +551,9 @@ function displayModeResult(ok, target = displayId, error) {
   const displays = orderedDisplays().slice(0, 16);
   const virtualActive = displays.some(display => display.id === virtualId);
   return { ok, count: displays.length, current: displays.findIndex(display => display.id === displayId),
-    index: displays.findIndex(display => display.id === target), virtualActive, superActive: virtualActive && displays.length === 1, error };
+    index: displays.findIndex(display => display.id === target), virtualActive,
+    monitorsOff: topologyGuard?.kind === 'monitors-off',
+    superActive: topologyGuard?.kind === 'super', error };
 }
 
 function setCapturedDisplay(id) {
@@ -454,6 +566,7 @@ function setCapturedDisplay(id) {
   const top = Math.min(...rectangles.map(({rect}) => rect.y));
   const right = Math.max(...rectangles.map(({rect}) => rect.x + rect.width));
   const bottom = Math.max(...rectangles.map(({rect}) => rect.y + rect.height));
+  if (id !== displayId) screenAnnotation.clear();
   displayId = id;
   pointerBounds = { x: target.x - left, y: target.y - top, width: target.width, height: target.height, fullWidth: right - left, fullHeight: bottom - top };
 }
@@ -620,6 +733,14 @@ function registerBridge() {
   ipcMain.on('capture:dismiss-notice', event => { if (fromNotice(event)) remoteNotice.close(); });
   ipcMain.on('capture:stop-from-notice', event => { if (approved && fromNotice(event)) stopLocally(); });
   ipcMain.handle('network:lan-paths', (event, peers) => ownsEvent(event) ? lanPaths(peers) : { local: [], matches: {} });
+  ipcMain.handle('rdp:locked-offer', event => ownsEvent(event) && powerMonitor.getSystemIdleState(1) === 'locked'
+    ? remoteDesktopOffer() : null);
+  ipcMain.handle('rdp:local-target', (event, offer) => ownsEvent(event) ? resolveRemoteDesktop(offer) : null);
+  ipcMain.handle('rdp:open', async (event, target) => {
+    if (!ownsEvent(event)) return false;
+    const local = await resolveRemoteDesktop({ state: 'ready', addresses: [target?.address], port: target?.port });
+    return Boolean(local && ownsEvent(event)) && openRemoteDesktop(local);
+  });
   ipcMain.handle('network:stun-fallback', (event, url, servers) =>
     ownsEvent(event) ? stunFallbackUrls(signalingConfig, url, servers) : []);
   ipcMain.on('viewer:keys', (event, enabled) => {
@@ -721,9 +842,27 @@ function registerBridge() {
   ipcMain.handle('preferences:get', (event) => {
     if (ownsEvent(event)) return getPreferences();
   });
+  ipcMain.handle('preferences:proxy-get', event => ownsEvent(event) ? preferences.networkProxy : undefined);
+  ipcMain.handle('preferences:proxy-set', async (event, value) => {
+    if (!ownsEvent(event) || approved || viewerScope || !validNetworkProxy(value)) throw new Error('代理设置无效。');
+    const previous = preferences.networkProxy;
+    if (value === previous) return;
+    try {
+      await applyNetworkProxy(value);
+      await updatePreference('networkProxy', value);
+    } catch (error) {
+      await applyNetworkProxy(previous).catch(() => {});
+      throw error;
+    }
+  });
+  ipcMain.handle('app:crash-logs', async event => {
+    if (!ownsEvent(event)) return;
+    const error = await shell.openPath(crashLog.prune());
+    if (error) throw new Error('无法打开崩溃日志目录。');
+  });
   ipcMain.handle('preferences:set', (event, name, value) => {
     if (name === 'closeAction' && ownsEvent(event) && closeActions.includes(value)) return updatePreference(name, value);
-    if (!ownsEvent(event) || !['launchAtLogin', 'keepAwake', 'allowPower', 'lockAfterRemote', 'privacyOnConnect'].includes(name) || typeof value !== 'boolean') {
+    if (!ownsEvent(event) || !['launchAtLogin', 'keepAwake', 'allowPower', 'lockAfterRemote', 'privacyOnConnect', 'showSessionPopup'].includes(name) || typeof value !== 'boolean') {
       throw new Error('无法保存设置。');
     }
     if (name === 'launchAtLogin') {
@@ -742,6 +881,50 @@ function registerBridge() {
     const choice = await dialog.showOpenDialog(window, { defaultPath: getPreferences().downloadDirectory, properties: ['openDirectory'] });
     if (choice.canceled || !ownsEvent(event)) return getPreferences();
     return updatePreference('downloadDirectory', choice.filePaths[0]);
+  });
+  ipcMain.handle('preferences:privacy-background', async (event, reset) => {
+    if (!ownsEvent(event)) return;
+    if (changingPrivacyBackground || approved || captureGrant || viewerScope || !window.isFocused() ||
+        powerMonitor.getSystemIdleState(1) === 'locked') {
+      return { error: '请在本机结束远程会话后更改隐私屏保背景。' };
+    }
+    const target = privacyBackgroundPath();
+    const temporary = target + '.tmp';
+    changingPrivacyBackground = true;
+    try {
+      if (reset === true) {
+        await unlink(target).catch(error => { if (error.code !== 'ENOENT') throw error; });
+        privacyBackground = undefined;
+      } else {
+        const choice = await dialog.showOpenDialog(window, {
+          title: '选择隐私屏保背景',
+          properties: ['openFile'],
+          filters: [{ name: '图片', extensions: ['jpg', 'jpeg', 'png'] }],
+        });
+        if (choice.canceled || !ownsEvent(event)) return getPreferences();
+        const [file] = choice.filePaths;
+        const info = await stat(file);
+        if (!info.isFile() || info.size > privacyBackgroundMaxBytes) return { error: '请选择 32 MB 以内的 JPG 或 PNG 图片。' };
+        const bytes = await readFile(file);
+        if (bytes.length > privacyBackgroundMaxBytes) return { error: '请选择 32 MB 以内的 JPG 或 PNG 图片。' };
+        let image = nativeImage.createFromBuffer(bytes);
+        if (image.isEmpty()) return { error: '无法打开这张图片，请选择有效的 JPG 或 PNG 文件。' };
+        const { width, height } = image.getSize();
+        const scale = 3840 / Math.max(width, height);
+        if (scale < 1) image = image.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) });
+        const next = image.toJPEG(90);
+        if (!next.length) return { error: '无法处理这张图片，请选择其他图片。' };
+        await writeFile(temporary, next);
+        await rename(temporary, target);
+        privacyBackground = next;
+      }
+      return getPreferences();
+    } catch {
+      return { error: reset ? '无法恢复默认背景，请重试。' : '无法读取或保存所选图片。' };
+    } finally {
+      await unlink(temporary).catch(() => {});
+      changingPrivacyBackground = false;
+    }
   });
   ipcMain.handle('device:wake', async (event, mac) => {
     if (!ownsEvent(event) || !window.isVisible() || !window.isFocused() || !/^[0-9a-f]{12}$/i.test(mac) ||
@@ -788,6 +971,18 @@ function registerBridge() {
   });
 
   ipcMain.on('capture:audio-stop', event => { if (ownsEvent(event)) stopAudio(); });
+  ipcMain.handle('capture:audio-output-mute', (event, muted) => {
+    if (!ownsEvent(event) || !approved || !inputActive || !lockEligible || hostViewOnly ||
+        powerMonitor.getSystemIdleState(1) === 'locked' || (muted !== undefined && typeof muted !== 'boolean')) return null;
+    const helper = join(require('node:path').dirname(inputHelperPath()), 'FlashAudio.exe');
+    const operation = muted === undefined ? 'get' : muted ? 'on' : 'off';
+    return new Promise(resolve => {
+      execFile(helper, ['--output-mute', operation], { windowsHide: true, timeout: 2000, maxBuffer: 1024 }, (error, stdout) => {
+        const state = stdout.trim();
+        resolve(!error && (state === 'muted' || state === 'unmuted') ? state === 'muted' : null);
+      });
+    });
+  });
   ipcMain.handle('capture:audio-start', async event => {
     if (!ownsEvent(event) || !approved || audioProcess) return false;
     const helper = spawn(join(require('node:path').dirname(inputHelperPath()), 'FlashAudio.exe'), [], {
@@ -819,13 +1014,17 @@ function registerBridge() {
     });
   });
   const canEncode = event => ownsEvent(event) && approved && lockEligible && powerMonitor.getSystemIdleState(1) !== 'locked';
-  ipcMain.handle('hevc:start', (event, width, height, fps, bitrate, format) => {
+  ipcMain.handle('hevc:start', (event, width, height, fps, bitrate, format, streamOutput) => {
     if (!canEncode(event)) return null;
     stopHevcEncoder();
     const helper = join(app.isPackaged ? process.resourcesPath : join(__dirname, 'native', 'bin', process.arch), 'FlashHevc.exe');
-    const worker = createHevcEncoder(helper, width, height, fps, bitrate, format);
-    hevcEncoder = { id: randomUUID(), worker };
-    return hevcEncoder.id;
+    const id = randomUUID();
+    const onUnit = streamOutput === true ? unit => {
+      if (hevcEncoder?.id === id && canEncode(event)) event.sender.send('hevc:encoded', id, unit);
+    } : undefined;
+    const worker = createHevcEncoder(helper, width, height, fps, bitrate, format, onUnit);
+    hevcEncoder = { id, worker };
+    return id;
   });
   ipcMain.handle('hevc:frame', async (event, id, pixels) => {
     const encoder = hevcEncoder;
@@ -837,16 +1036,38 @@ function registerBridge() {
     if (ownsEvent(event) && hevcEncoder?.id === id) stopHevcEncoder();
   });
   ipcMain.handle('capture:prepare', prepareCapture);
-  ipcMain.handle('capture:compat-frame', async (event, sourceId, resolution = 1080, cursor = false, raw = false, framerate = 1) => {
+  ipcMain.handle('capture:source-size', (event, sourceId) => {
+    if (!ownsEvent(event) || powerMonitor.getSystemIdleState(1) === 'locked') return null;
+    const id = captureDisplayId(sourceId);
+    const display = screen.getAllDisplays().find(item => item.id === id);
+    if (!display) return null;
+    const { width, height } = screen.dipToScreenRect(null, display.bounds);
+    return { width, height };
+  });
+  ipcMain.handle('capture:gpu-frame', (event, source, owner, resolution, framerate, allowUnchanged, token, timestamp) => {
+    if (!gpuCapture || !ownsEvent(event) || ![720, 1080].includes(resolution) ||
+        ![15, 30, 60, 90, 120, 144].includes(framerate) || !Number.isSafeInteger(owner) || owner < 1 ||
+        !Number.isSafeInteger(token) || token < 1 || !Number.isSafeInteger(timestamp) || timestamp < 0) return null;
+    const id = captureDisplayId(source);
+    const epoch = generation;
+    const display = screen.getAllDisplays().find(item => item.id === id);
+    if (!display) return null;
+    const authorized = () => generation === epoch && ownsEvent(event) && captureDisplayId(source) === id &&
+      powerMonitor.getSystemIdleState(1) !== 'locked';
+    const bounds = screenCaptureBounds(display, resolution === 1080 ? 1920 : 1280, resolution);
+    const displayRate = Math.round(display.displayFrequency);
+    const rate = displayRate >= 15 && displayRate <= 360 ? Math.min(framerate, displayRate) : framerate;
+    return gpuCapture.read({ source, owner, bounds, rate, allowUnchanged: allowUnchanged === true,
+      token, timestamp, frame: event.senderFrame, authorized });
+  });
+  ipcMain.handle('capture:gpu-stop', (event, source, owner) => {
+    if (ownsEvent(event) && Number.isSafeInteger(owner) && owner > 0) gpuCapture?.close(source, owner);
+  });
+  ipcMain.handle('capture:compat-frame', async (event, sourceId, resolution = 1080, cursor = false, raw = false, framerate = 1, allowUnchanged = false) => {
     const sizes = { 480: 854, 720: 1280, 1080: 1920, 1440: 2560, 2160: 3840 };
     if (!ownsEvent(event) || !Number.isInteger(resolution) || !sizes[resolution] ||
         ![1, 15, 30, 60, 90, 120, 144].includes(framerate)) return null;
-    function selectedDisplay() {
-      const grant = captureGrant || displayChange;
-      if (grant?.expires > Date.now() && grant.source === sourceId) return grant.displayId;
-      if (approved && capturedSource === sourceId) return displayId;
-    }
-    const id = selectedDisplay();
+    const id = captureDisplayId(sourceId);
     const display = screen.getAllDisplays().find(item => item.id === id);
     if (!display || powerMonitor.getSystemIdleState(1) === 'locked') return null;
     const bounds = screenCaptureBounds(display, sizes[resolution], resolution);
@@ -862,26 +1083,52 @@ function registerBridge() {
     const epoch = generation;
     const displayRate = Math.round(display.displayFrequency);
     const rate = displayRate >= 15 && displayRate <= 360 ? Math.min(framerate, displayRate) : framerate;
-    const packet = await entry.reader.read(rate);
+    const packet = await entry.reader.read(rate, raw === true && resolution <= 1080 && allowUnchanged === true);
+    if (generation !== epoch || captureDisplayId(sourceId) !== id || powerMonitor.getSystemIdleState(1) === 'locked') return null;
+    if (packet?.unchanged) return packet;
     const data = packet?.bytes;
-    if (generation !== epoch || selectedDisplay() !== id || powerMonitor.getSystemIdleState(1) === 'locked' || !data) return null;
+    if (!data) return null;
     if (raw !== true || resolution > 1080) return data;
     const [, , , , width, height] = bounds;
     return data.byteLength === width * height * 3 / 2 ? { data, width, height, accelerated: packet.accelerated } : null;
   });
   ipcMain.handle('capture:privacy-state', event => ownsEvent(event) && approved && accountCapture && curtains.size > 0);
+  ipcMain.handle('capture:annotation-supported', event => ownsEvent(event) && approved && inputActive && screenAnnotation.supported);
+  ipcMain.on('capture:annotation', (event, packet) => {
+    if (!ownsEvent(event) || !approved || !inputActive) return;
+    if (packet?.action === 'clear') { screenAnnotation.clear(); return; }
+    if (!lockEligible || hostViewOnly || desktopActionPending || curtains.size || displayId === virtualId ||
+        topologyGuard?.kind === 'monitors-off' || remoteTools.promptOpen() ||
+        (displayChange?.expires > Date.now() && !displayChange.sameDisplay)) return;
+    const display = screen.getAllDisplays().find(item => item.id === displayId);
+    screenAnnotation.update(display, packet);
+  });
   ipcMain.handle('capture:connected', async (event, name, viewOnly) => {
     if (!ownsEvent(event) || !approved || lockEligible || connectingCapture) return;
     const epoch = generation;
     connectingCapture = true;
+    hostViewOnly = viewOnly === true;
+    if (inputActive && !hostViewOnly) hideHostWindow(true);
     if (accountCapture && preferences.privacyOnConnect) {
       await coverDisplays().catch(() => { if (generation === epoch) stopLocally(); });
     }
     if (generation !== epoch || !approved) return;
     connectingCapture = false;
     lockEligible = true;
-    const mode = !inputActive ? 'view' : viewOnly === true ? 'connected' : 'control';
+    const mode = !inputActive || hostViewOnly ? 'view' : 'control';
     showRemoteNotice(name, mode);
+    if (mode === 'view' && remoteNotice) hideHostWindow();
+    tray?.setToolTip(mode === 'view' ? '闪控正在共享画面' : '闪控正在远程控制');
+  });
+  ipcMain.on('capture:viewer-mode', (event, viewOnly) => {
+    if (!ownsEvent(event) || !approved || (!lockEligible && !connectingCapture)) return;
+    hostViewOnly = viewOnly === true;
+    if (hostViewOnly) screenAnnotation.clear();
+    const mode = !inputActive || hostViewOnly ? 'view' : 'control';
+    if (mode === 'control' && !keepHostWindowHidden) hideHostWindow(true);
+    if (!lockEligible) return;
+    tray?.setToolTip(mode === 'view' ? '闪控正在共享画面' : '闪控正在远程控制');
+    if (remoteNotice && !remoteNotice.isDestroyed()) remoteNotice.webContents.send('capture:notice-mode', mode);
   });
   ipcMain.handle('capture:power', (event, action) => {
     if (!ownsEvent(event) || !approved || !accountCapture || !lockEligible || !preferences.allowPower ||
@@ -899,13 +1146,14 @@ function registerBridge() {
       powerMonitor.getSystemIdleState(1) !== 'locked';
     if (!valid()) return { ok: false };
     if (displayOperation || !['privacy', 'privacy-off', 'normal', 'virtual', 'super', 'super-active',
+      'monitors-off', 'monitors-off-active', 'monitors-on',
       'super-off', 'virtual-off', 'virtual-off-commit'].includes(mode)) return displayModeResult(false);
     displayOperation = true;
     try {
       changingScreens = true;
-      if (mode === 'super-active') {
+      if (mode === 'super-active' || mode === 'monitors-off-active') {
         if (virtualId === undefined || displayId !== virtualId) return displayModeResult(false);
-        await enterSuper(valid);
+        await enterSuper(valid, mode === 'super-active' ? 'super' : 'monitors-off');
         clearCurtains(true);
         return displayModeResult(true);
       }
@@ -928,9 +1176,9 @@ function registerBridge() {
         closeScreenReader(capturedSource);
         return displayModeResult(true);
       }
-      if (topologyGuard && mode !== 'super') await restoreTopology();
+      if (topologyGuard && mode !== topologyGuard.kind) await restoreTopology();
       if (!valid()) return { ok: false };
-      if (mode === 'super-off' || mode === 'virtual-off') {
+      if (mode === 'super-off' || mode === 'virtual-off' || mode === 'monitors-on') {
         const displays = orderedDisplays();
         const target = displays.find(display => display.id !== virtualId);
         if (!target) throw new Error('实体显示器未就绪');
@@ -939,10 +1187,10 @@ function registerBridge() {
         return displayModeResult(true, target.id);
       }
       let target = displayId;
-      if (mode === 'virtual' || mode === 'super') target = await createVirtualDisplay(valid);
+      if (mode === 'virtual' || mode === 'super' || mode === 'monitors-off') target = await createVirtualDisplay(valid);
       if (!valid()) return { ok: false };
       if (mode === 'privacy') await coverDisplays();
-      else if (mode === 'super') {
+      else if (mode === 'super' || mode === 'monitors-off') {
         if (!globalShortcut.isRegistered('Control+Alt+Shift+F12') && !globalShortcut.register('Control+Alt+Shift+F12', stopLocally))
           throw new Error('本机退出快捷键已被占用');
       } else clearCurtains();
@@ -950,7 +1198,7 @@ function registerBridge() {
       return displayModeResult(true, target);
     } catch (error) {
       if (!valid()) return { ok: false };
-      if (error.code === 'DISPLAY_ARCH') return displayModeResult(false, displayId, error.message);
+      if (error.code === 'DISPLAY_ARCH' || error.code === 'DISPLAY_ELEVATION') return displayModeResult(false, displayId, error.message);
       if (error.code === 'ENOENT') return displayModeResult(false, displayId, '被控电脑的虚拟显示驱动未就绪，请在被控电脑上运行闪控 x64 安装程序');
       return displayModeResult(false, displayId, '无法应用模式，请检查被控端显示配置');
     } finally { settleDisplaysUntil = Date.now() + 2500; changingScreens = false; displayOperation = false; }
@@ -1024,7 +1272,10 @@ function registerBridge() {
         (action === 'close' && (typeof revision !== 'string' || !/^[A-F0-9]{64}$/.test(revision)))) return null;
     const id = ++desktopRequestId;
     const operation = action !== 'state';
-    if (operation) desktopActionPending = true;
+    if (operation) {
+      screenAnnotation.clear();
+      desktopActionPending = true;
+    }
     return new Promise(resolve => {
       const finish = result => {
         clearTimeout(timeout);
@@ -1081,6 +1332,7 @@ function openWindow() {
     minWidth: 580,
     minHeight: 530,
     autoHideMenuBar: true,
+    show: !startInTray,
     backgroundColor: windowBackground(),
     webPreferences: {
       backgroundThrottling: false,
@@ -1103,9 +1355,11 @@ function openWindow() {
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.on('will-frame-navigate', (event) => event.preventDefault());
   window.webContents.on('will-attach-webview', (event) => event.preventDefault());
+  window.on('show', () => { if (keepHostWindowHidden) window.hide(); });
   window.on('blur', stopViewerKeys);
   window.on('closed', stopViewerKeys);
-  window.webContents.on('render-process-gone', () => {
+  window.webContents.on('render-process-gone', (_event, details) => {
+    if (!quitting && details.reason !== 'clean-exit') crashLog.record('Electron renderer', details.reason + ' (' + details.exitCode + ')');
     closePromptPending = false;
     clearViewerSession();
     stopViewerKeys();
@@ -1152,37 +1406,64 @@ function openWindow() {
   }
   void loadHome().catch((error) => {
     if (isClosing()) return;
+    crashLog.record('Loading the app window', error);
     dialog.showErrorBox('闪控无法启动', '无法读取本机的闪控首页。请重新安装闪控，或将便携版完整解压到本地文件夹后再启动。\n\n' + error.message);
     app.quit();
   });
 }
 
-const primaryInstance = app.requestSingleInstanceLock();
+const primaryInstance = app.requestSingleInstanceLock({ startedAtLogin });
 if (!primaryInstance) app.quit();
-app.on('second-instance', () => { showWindow(); window?.focus(); });
+app.on('second-instance', (_event, args, _directory, data) => {
+  if (data?.startedAtLogin || args.includes(loginArgument) || keepHostWindowHidden) return;
+  startInTray = false;
+  showWindow();
+  window?.focus();
+});
+app.on('child-process-gone', (_event, details) => {
+  if (!quitting && details.reason !== 'clean-exit') {
+    crashLog.record('Electron ' + details.type, details.reason + ' (' + details.exitCode + ')');
+  }
+});
 
 if (primaryInstance) app.whenReady().then(async () => {
-  // Migrate the previous sign-in entry to the launcher that requests UAC consent.
-  if (loginItemOptions.path) {
-    const previous = app.getLoginItemSettings();
-    if (previous.openAtLogin) {
+  // The same Run entry may already point to the launcher or directly to the app.
+  if (app.isPackaged && !app.getLoginItemSettings(loginItemOptions).openAtLogin) {
+    const legacyOptions = loginLauncherOptions.path ? [loginLauncherOptions, {}] : [{}];
+    for (const options of legacyOptions) {
+      const previous = app.getLoginItemSettings(options);
+      if (!previous.openAtLogin) continue;
       const entry = previous.launchItems.find(item => item.scope === 'user' && item.args.length === 0);
       app.setLoginItemSettings({ ...loginItemOptions, openAtLogin: true, enabled: entry?.enabled ?? true });
+      break;
     }
   }
   void lanPaths([]);
-  const nativeDir = app.isPackaged ? process.resourcesPath : join(__dirname, 'native', 'bin');
-  closeSignalingRoute = await configureSignalingRoute(session.defaultSession, join(nativeDir, 'FlashDirectSocket.exe'), signalingConfig);
   try {
     const saved = JSON.parse(await readFile(preferencesPath(), 'utf8'));
     // Older versions saved 'minimize' even when the user only changed unrelated settings.
     if (closeActions.includes(saved.closeAction)) preferences.closeAction = saved.closeAction;
     else if (saved.closeAction === undefined && saved.closeToTray === true) preferences.closeAction = 'tray';
-    for (const option of ['keepAwake', 'allowPower', 'lockAfterRemote', 'privacyOnConnect']) {
+    for (const option of ['keepAwake', 'allowPower', 'lockAfterRemote', 'privacyOnConnect', 'showSessionPopup']) {
       if (typeof saved[option] === 'boolean') preferences[option] = saved[option];
     }
     if (typeof saved.downloadDirectory === 'string') preferences.downloadDirectory = saved.downloadDirectory;
+    if (validNetworkProxy(saved.networkProxy)) preferences.networkProxy = saved.networkProxy;
   } catch { /* Start with the default settings. */ }
+  try {
+    const path = privacyBackgroundPath();
+    const info = await stat(path);
+    if (info.isFile() && info.size <= privacyBackgroundMaxBytes) {
+      const bytes = await readFile(path);
+      if (bytes.length <= privacyBackgroundMaxBytes && !nativeImage.createFromBuffer(bytes).isEmpty()) privacyBackground = bytes;
+    }
+  } catch { /* The default background is available without a local image. */ }
+  try { crashLog.prune(); } catch { /* Continue with diagnostics unavailable. */ }
+  try { await applyNetworkProxy(preferences.networkProxy); }
+  catch (error) {
+    crashLog.record('Applying network proxy on startup', error);
+    await applyNetworkProxy('').catch(() => {});
+  }
   applyKeepAwake();
   nativeTheme.on('updated', () => {
     if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground());
@@ -1219,6 +1500,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   }
   function displayConfigChanged() {
     if (!approved || changingScreens) return;
+    screenAnnotation.clear();
     if ((!curtains.size || (virtualId !== undefined && Date.now() < settleDisplaysUntil)) &&
         orderedDisplays().some(d => d.id === displayId)) {
       try { setCapturedDisplay(displayId); return; } catch { /* Display disappeared during enumeration. */ }
@@ -1240,6 +1522,10 @@ if (primaryInstance) app.whenReady().then(async () => {
   ]));
   openWindow();
   updateTray();
+}).catch(error => {
+  crashLog.record('Application startup', error);
+  dialog.showErrorBox('闪控无法启动', '启动时发生异常。可在资源管理器查看日志：\n' + join(app.getPath('userData'), 'crash-logs'));
+  app.quit();
 });
 
 app.on('before-quit', (event) => {

@@ -1,5 +1,10 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Threading;
 
 // Keep the original active display paths in this process until the parent releases the pipe.
 internal static class FlashDisplay {
@@ -78,16 +83,84 @@ internal static class FlashDisplay {
                 return dev.Description.IndexOf("USB Mobile Monitor",StringComparison.OrdinalIgnoreCase)>=0;
         }
     }
-    static int OwnMonitor() {
+    static int RunMonitor(Action whileConnected) {
         string tool = FlashDisplayDriver.FindTool();
         if (tool == null || !FlashDisplayDriver.IsReady()) return 4;
         if (FlashDisplayDriver.RunTool(tool, "enableidd 1") != 0) return 5;
-        try { Console.WriteLine("READY"); Console.Out.Flush(); Console.ReadLine(); }
+        try { whileConnected(); }
         finally { FlashDisplayDriver.RunTool(tool, "enableidd 0"); }
         return 0;
     }
+
+    static void ReportReady() {
+        Console.WriteLine("READY");
+        Console.Out.Flush();
+    }
+
+    static int OwnMonitor() {
+        if (FlashDisplayDriver.FindTool() == null || !FlashDisplayDriver.IsReady()) return 4;
+        if (FlashDisplayDriver.IsAdministrator()) return RunMonitor(() => { ReportReady(); Console.ReadLine(); });
+
+        // Elevate only the worker that enables and removes the virtual display.
+        var security = new EventWaitHandleSecurity();
+        using (WindowsIdentity identity = WindowsIdentity.GetCurrent()) {
+            security.AddAccessRule(new EventWaitHandleAccessRule(identity.User,
+                EventWaitHandleRights.FullControl, AccessControlType.Allow));
+        }
+        security.AddAccessRule(new EventWaitHandleAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+            EventWaitHandleRights.Synchronize | EventWaitHandleRights.Modify, AccessControlType.Allow));
+        string name = @"Local\FlashRemote.Display." + Guid.NewGuid().ToString("N");
+        bool created;
+        using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, name + ".Ready", out created, security))
+        using (var stop = new EventWaitHandle(false, EventResetMode.ManualReset, name + ".Stop", out created, security))
+        using (var current = Process.GetCurrentProcess()) {
+            try {
+                using (Process worker = Process.Start(new ProcessStartInfo(current.MainModule.FileName,
+                        "--monitor-worker " + current.Id + " " + name) {
+                    UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden
+                })) {
+                    while (!ready.WaitOne(100)) {
+                        if (worker.HasExited) return worker.ExitCode;
+                    }
+                    try { ReportReady(); Console.ReadLine(); }
+                    finally { stop.Set(); }
+                    worker.WaitForExit();
+                    return worker.ExitCode;
+                }
+            }
+            catch (Win32Exception error) {
+                Console.Error.WriteLine(error.Message);
+                return error.NativeErrorCode == 1223 ? 1223 : 5;
+            }
+        }
+    }
+
+    static int MonitorWorker(string parentId, string eventName) {
+        const string prefix = @"Local\FlashRemote.Display.";
+        int pid;
+        Guid nonce;
+        if (!FlashDisplayDriver.IsAdministrator() || !Int32.TryParse(parentId, out pid) ||
+            !eventName.StartsWith(prefix, StringComparison.Ordinal) ||
+            !Guid.TryParseExact(eventName.Substring(prefix.Length), "N", out nonce)) return 5;
+        try {
+            using (Process parent = Process.GetProcessById(pid))
+            using (var ready = EventWaitHandle.OpenExisting(eventName + ".Ready", EventWaitHandleRights.Modify))
+            using (var stop = EventWaitHandle.OpenExisting(eventName + ".Stop", EventWaitHandleRights.Synchronize)) {
+                if (parent.HasExited || stop.WaitOne(0)) return 5;
+                return RunMonitor(() => {
+                    ready.Set();
+                    while (!stop.WaitOne(250) && !parent.HasExited) { }
+                });
+            }
+        }
+        catch (ArgumentException) { return 5; }
+        catch (WaitHandleCannotBeOpenedException) { return 5; }
+        catch (Win32Exception error) { Console.Error.WriteLine(error.Message); return 5; }
+    }
+
     static int Main(string[] args) {
         if (args.Length == 1 && args[0] == "--monitor") return OwnMonitor();
+        if (args.Length == 3 && args[0] == "--monitor-worker") return MonitorWorker(args[1], args[2]);
         if (args.Length == 1 && args[0] == "--install-driver") return FlashDisplayDriver.Install();
         if (args.Length == 2 && args[0] == "--prepare-driver") return FlashDisplayDriver.Prepare(args[1]);
         uint paths, modes;
@@ -99,7 +172,12 @@ internal static class FlashDisplay {
         Path path=found[0];
         path.Source.Mode=path.Target.Mode=UInt32.MaxValue;
         if (SetDisplayConfig(1,new Path[]{path},0,null,0x80|0x20|0x400)!=0) return 3;
-        try { ChooseMode(path.Source); Console.WriteLine("READY"); Console.Out.Flush(); Console.ReadLine(); }
+        try {
+            if (args.Length == 0) ChooseMode(path.Source);
+            Console.WriteLine("READY");
+            Console.Out.Flush();
+            Console.ReadLine();
+        }
         finally {
             if (SetDisplayConfig(paths,original,modes,settings,0x80|0x20|0x400)!=0)
                 SetDisplayConfig(0,null,0,null,0x80|0x4);

@@ -111,7 +111,7 @@ dialog p { color: #bdbdbd; font-size: 14px; line-height: 1.6; }
 .account-code-hint { margin: 0 0 9px; overflow-wrap: anywhere; }
 .account-code-row { display: flex; align-items: stretch; gap: 8px; }
 .account-code-row button { flex: none; }
-#settings-form .primary { margin-top: 14px; width: 100%; }
+#settings-dialog .desktop-network-form .primary { margin-top: 14px; width: 100%; }
 .field-error { color: #bebebe; }
 .checkbox-row { display: flex; align-items: center; gap: 9px; padding: 10px 8px; border: 1px solid #4a4a4a; border-radius: 8px; font-size: 14px; }
 .checkbox-row input { width: 17px; height: 17px; accent-color: var(--highlight); }
@@ -131,6 +131,7 @@ body.viewing .remote { height: 100vh; height: 100dvh; }
 .stage-recovery { position: absolute; z-index: 1; inset: 12px 12px auto; width: fit-content; max-width: calc(100% - 24px); margin: 0 auto; pointer-events: none; text-align: center; font-size: 13px; }
 .stage-recovery:not(:empty) { padding: 7px 12px; border: 1px solid #ffffff4d; border-radius: 12px; color: #f5f5f5; background: #181818ed; }
 .stage video, .stage canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+.stage .remote-phone-typing { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .key-bar { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; padding: 6px 12px; background: #222222; }
 .key-bar button { min-width: 32px; min-height: 36px; border: 1px solid #575757; border-radius: 6px; background: #343434; color: #f2f2f2; font-size: 13px; }
 #touch-typing { height: 36px; width: 98px; }

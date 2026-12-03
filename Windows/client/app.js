@@ -2,6 +2,8 @@
   const $ = id => document.getElementById(id);
   const native = window.flashNative || { capabilities: { host: false } };
   const settings = $('settings-dialog');
+  const proxyDialog = $('proxy-dialog');
+  const idleDialog = $('idle-minutes-dialog');
   const approval = $('approval-dialog');
   const remote = $('remote');
   const stage = $('stage');
@@ -13,10 +15,10 @@
   stage.append(recovery);
   const video = $('remote-video');
   const canvas = $('remote-canvas');
-  const canvasContext = canvas.getContext('2d', { alpha: false });
+  const canvasContext = canvas.getContext('2d', { alpha: false, desynchronized: native.platform === 'windows' });
   const controls = new Map();
   const clipboardKeys = new Set();
-  const canHost = native.platform === 'windows' && native.capabilities.host;
+  const canHost = native.capabilities.host;
   let serverUrl = '';
   let accounts;
   let desktop;
@@ -40,6 +42,35 @@
   let rendering = false;
   let frameVersion = 0;
   let pendingFrame = null;
+  let directPicture = false;
+  let rtpFrameReader;
+  let idleMinutes = 0;
+  let idleTimer;
+  let idleDeadline;
+  try {
+    const saved = Number(localStorage.getItem('flash.idleMinutes'));
+    if (Number.isInteger(saved) && saved >= 0 && saved <= 1440) idleMinutes = saved;
+  } catch { /* Use the initial timeout. */ }
+
+  function resetIdleTimer(session) {
+    if (!idleMinutes || session?.role !== 'controller' || !session.phase?.connected) return;
+    idleDeadline = Date.now() + idleMinutes * 60000;
+    if (idleTimer) return;
+    const check = () => {
+      idleTimer = undefined;
+      if (active !== session) return;
+      const remaining = idleDeadline - Date.now();
+      if (remaining > 0) idleTimer = setTimeout(check, remaining);
+      else session.close('长时间未操作，已自动断开连接。');
+    };
+    idleTimer = setTimeout(check, idleMinutes * 60000);
+  }
+
+  for (const event of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchmove']) {
+    document.addEventListener(event, input => {
+      if (input.isTrusted && (input.type !== 'pointermove' || remote.contains(input.target))) resetIdleTimer(active);
+    }, { capture: true, passive: true });
+  }
   const landscapeViewer = native.platform === 'android' ? matchMedia('(orientation: landscape)') : null;
 
   try {
@@ -55,11 +86,15 @@
     } catch { /* The user can configure the server in Settings. */ }
   }
 
-  function setStatus(title, detail, state = '') {
+  function setStatus(title, detail, state = '', session = active) {
+    const waitingForPeer = active === session && session?.role === 'controller' && session.waitingForUnlock;
     $('status-title').textContent = title;
     $('status-detail').textContent = detail;
-    $('status-title').closest('.session-strip').dataset.state = state;
+    const strip = $('status-title').closest('.session-strip');
+    strip.dataset.state = state;
+    strip.toggleAttribute('data-waiting-unlock', !!waitingForPeer);
     desktop?.showSessionStatus(statusPage, active?.role);
+    android?.setSessionStatus(statusPage, session, title, detail, state);
   }
 
   function updateServerLabel(online = false) {
@@ -96,11 +131,14 @@
     $('settings-button').disabled = locked;
     $('server-url').disabled = locked;
     $('settings-form').querySelector('[type="submit"]').disabled = locked;
+    $('proxy-form').querySelector('[type="submit"]').disabled = locked;
+    $('network-proxy').disabled = locked;
+    if (proxyDialog) $('network-proxy-button').disabled = locked;
     $('stop-home').hidden = !locked;
     accounts?.update();
   }
 
-  let frameCheck, firstFrameCheck;
+  let firstFrameCheck;
   function watchFirstFrame(session) {
     clearTimeout(firstFrameCheck);
     const phase = session.phase, stream = video.srcObject;
@@ -114,29 +152,13 @@
     }, phase.rtpHevc ? 4000 : 2500);
   }
 
-  function checkFrameAfterClick() {
-    if (video.hidden || frameCheck || !active?.phase?.connected || active.capturePath === 'native') return;
-    const session = active, phase = active.phase, stream = video.srcObject;
-    const frames = video.getVideoPlaybackQuality().totalVideoFrames;
-    frameCheck = setTimeout(() => {
-      frameCheck = null;
-      if (active !== session || session.phase !== phase || !phase.connected || remote.hidden ||
-          document.hidden || video.srcObject !== stream) return;
-      if (video.paused) void video.play().catch(() => {});
-      if (video.getVideoPlaybackQuality().totalVideoFrames !== frames) return;
-      if (phase.controlChannel?.readyState === 'open') {
-        try { phase.controlChannel.send(JSON.stringify({ type: 'refresh-video' })); } catch { /* Session ended. */ }
-      }
-    }, 2500);
-  }
-
   function clearPicture() {
-    clearTimeout(frameCheck);
+    stopRtpPaint();
     clearTimeout(firstFrameCheck);
-    frameCheck = null;
     firstFrameCheck = null;
     frameVersion++;
     pendingFrame = null;
+    directPicture = false;
     video.srcObject = null;
     video.hidden = canvas.hidden = true;
     recovery.textContent = '';
@@ -145,7 +167,8 @@
   }
 
   function revealVideo() {
-    if (remote.hidden || !video.srcObject || !video.videoWidth || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    if (directPicture || remote.hidden || !video.srcObject || !video.videoWidth ||
+        video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
     if (desktop && active?.control && !viewOnly && !active.phase?.connected) {
       stageMessage.textContent = '正在连接远程操作通道…';
       stageMessage.hidden = false;
@@ -155,13 +178,64 @@
     stageMessage.hidden = true;
   }
 
+  function paintDirectFrame(frame) {
+    if (remote.hidden || !frame.displayWidth || !frame.displayHeight) return;
+    if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+      canvas.width = frame.displayWidth;
+      canvas.height = frame.displayHeight;
+    }
+    canvasContext.drawImage(frame, 0, 0, canvas.width, canvas.height);
+    if (!directPicture) {
+      directPicture = true;
+      clearTimeout(firstFrameCheck);
+      video.hidden = true;
+      canvas.hidden = false;
+      stageMessage.hidden = true;
+    }
+  }
+
+  function stopRtpPaint() {
+    const reader = rtpFrameReader;
+    rtpFrameReader = undefined;
+    if (reader) void reader.cancel().catch(() => {});
+  }
+
+  async function paintRtpVideo(session, stream) {
+    const phase = session.phase;
+    if (!desktop || !session.control || stream !== phase?.rtpStream || typeof MediaStreamTrackProcessor !== 'function') return;
+    const track = stream.getVideoTracks()[0];
+    if (!track) return;
+    let reader;
+    try {
+      reader = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 }).readable.getReader();
+      rtpFrameReader = reader;
+      while (reader === rtpFrameReader) {
+        const { value: frame, done } = await reader.read();
+        if (done) break;
+        try {
+          if (reader !== rtpFrameReader || active !== session || session.phase !== phase) break;
+          if (phase.connected) paintDirectFrame(frame);
+        } finally { frame.close(); }
+      }
+    } catch { /* A native video element can present tracks the processor cannot read. */ }
+    finally {
+      reader?.releaseLock();
+      if (reader && rtpFrameReader === reader) {
+        rtpFrameReader = undefined;
+        directPicture = false;
+        canvas.hidden = true;
+        revealVideo();
+      }
+    }
+  }
+
   function showRemote(show) {
     $('home').hidden = show;
     remote.hidden = !show;
     if (!show) native.viewerKeys?.(false);
     document.body.classList.toggle('viewing', show);
     if (show) {
-      if (active?.control && !viewOnly) stage.focus({ preventScroll: true });
+      if (active?.control && !viewOnly) focusRemoteStage();
       revealVideo();
       void drawFrame();
       return;
@@ -191,15 +265,21 @@
         break;
       case 'joined':
         updateServerLabel(true);
-        if (session.pairing) setStatus('正在连接电脑', '正在建立连接。', 'working');
+        if (session.pairing) {
+          const phone = session.devicePlatform === 'android';
+          setStatus(phone ? '等待手机授权' : '正在连接电脑',
+            phone ? '请在手机上确认 Android 系统的屏幕共享授权。' : '正在建立连接。', 'working');
+        }
         else setStatus('已发出请求', '正在等待对方确认共享。', 'working');
         break;
       case 'request':
-        if (settings.open) settings.close();
+        for (const dialog of [settings, proxyDialog, idleDialog]) {
+          if (dialog?.open) dialog.close();
+        }
         if (session.pairing?.type === 'accept-device') {
           if (desktop && !desktop.allowsIncoming('account')) { void session.reject(); break; }
           desktop?.showHostDevice();
-          void session.approve(true);
+          void session.approveDeviceRequest();
           break;
         }
         if (desktop && !desktop.allowsIncoming('assist')) { void session.reject(); break; }
@@ -208,8 +288,23 @@
         approval.showModal();
         break;
       case 'preparing':
-        setStatus('正在启动共享', '正在读取本机主显示器。', 'working');
+        setStatus('正在启动共享', native.platform === 'android'
+          ? (session.peerSupportsAndroidAudio ? '请确认 Android 的录音权限和屏幕共享授权。' : '请确认系统屏幕共享授权。')
+          : '正在读取本机主显示器。', 'working');
         break;
+      case 'waiting-unlock': {
+        const detail = {
+          ready: '正在检查 Windows 远程桌面的连接地址。',
+          opening: '正在打开 Windows 登录窗口。',
+          disabled: '被控电脑需启用「远程桌面」才可通过 Windows 登录。',
+          authentication: '被控电脑需启用「网络级别身份验证」才可通过 Windows 远程桌面登录。',
+          'off-link': '当前网络无法直连被控端，请在被控电脑上解锁后继续。',
+          'launch-failed': '无法打开 Windows 远程桌面。请重连，或在被控电脑上解锁后继续。',
+        };
+        setStatus(session.role === 'host' ? '等待本机解锁' : '等待被控电脑解锁',
+          detail[data?.state] ?? '解锁 Windows 后自动继续连接。', 'working');
+        break;
+      }
       case 'accepted':
         stage.classList.toggle('captured-cursor', !!session.cursorInVideo);
         $('permission-label').textContent = data.control ? '可控制' : '仅查看';
@@ -226,6 +321,7 @@
       case 'interrupted': {
         clearTimeout(session.toolTimer);
         releaseInputs();
+        desktop?.clearAnnotation();
         desktop?.virtualDesktopChanged({});
         desktop?.syncScreenModes();
         const text = type === 'interrupted' ? '网络波动，正在恢复 P2P 连接…' : '正在尝试 P2P 直连…';
@@ -242,7 +338,8 @@
         break;
       }
       case 'connected': {
-        if (session.role === 'controller') native.setViewerClipboard?.(session.control && !viewOnly);
+        resetIdleTimer(session);
+        if (session.role === 'controller') native.setViewerClipboard?.(session.control && !viewOnly, session.clipboardTextSync);
         syncViewerKeys();
         const route = 'P2P 直连';
         $('route-label').dataset.connected = 'true';
@@ -269,12 +366,29 @@
         break;
       }
       case 'video':
+        stopRtpPaint();
+        if (directPicture) {
+          directPicture = false;
+          canvas.hidden = true;
+        }
         video.srcObject = data;
         video.play().catch(() => {});
         watchFirstFrame(session);
+        void paintRtpVideo(session, data);
+        break;
+      case 'audio':
+        video.srcObject = data;
+        video.play().catch(() => {});
+        break;
+      case 'native-frame':
+        paintDirectFrame(data);
         break;
       case 'privacy-state':
         desktop?.syncPrivacy();
+        break;
+      case 'audio-output-mute':
+        desktop?.syncHostAudioMute();
+        if (data.failed) toast('无法更改被控电脑的静音状态。');
         break;
       case 'screen-mode':
         desktop?.screenModeChanged(data);
@@ -314,6 +428,8 @@
         break;
       case 'closed':
         clearTimeout(session.toolTimer);
+        clearTimeout(idleTimer);
+        idleTimer = undefined;
         active = null;
         if (session.role === 'controller') native.setViewerSession?.(false);
         if (remoteClose?.open) remoteClose.close('cancel');
@@ -330,7 +446,7 @@
         $('join-code').dispatchEvent(new Event('input'));
         setLocked(false);
         updateServerLabel();
-        setStatus(data.error ? '连接未完成' : '会话结束', data.message, data.error ? 'error' : '');
+        setStatus(data.error ? '连接未完成' : '会话结束', data.message, data.error ? 'error' : '', session);
         break;
     }
     if (native.platform === 'android') globalThis.FlashAndroidTools?.sessionEvent(session, type, data);
@@ -351,11 +467,13 @@
     if (active || (role === 'host' && !canHost)) return false;
     statusPage = pairing ? 'devices' : 'assist';
     if (!window.isSecureContext || !crypto.subtle || !window.RTCPeerConnection || !window.PointerEvent) {
-      setStatus('当前运行环境不支持远程连接', '请更新客户端或 Android 系统 WebView。', 'error');
+      setStatus('当前运行环境不支持远程连接', '请更新客户端或 Android 系统 WebView。', 'error',
+        { role, pairing, deviceTool: tool });
       return false;
     }
     const session = new FlashSession({ url: serverUrl, invite, role, pairing, native, notify: (type, data) => handle(session, type, data) });
     session.deviceName = deviceName;
+    if (pairing?.type === 'connect-device') session.devicePlatform = accounts?.getDevice(pairing.deviceId)?.platform;
     session.startViewOnly = startViewOnly;
     session.quickLaunch = quickLaunch;
     session.deviceTool = tool;
@@ -443,17 +561,22 @@
       landscapeViewer?.matches !== false && !remote.classList.contains('android-picture-in-picture');
   }
 
+  if (native.platform === 'android') {
+    window.addEventListener('flash-viewer-clipboard-text', event => active?.syncClipboardText(event.detail));
+  }
+
   function sendInput(action, fields) {
     if (action !== 'reset' && !canControlViewer()) return;
     active?.sendInput({ action, ...fields });
-    if (action === 'tap' || (action === 'up' && fields?.button === 0) || action === 'touchUp') checkFrameAfterClick();
   }
 
   function setViewOnly(enabled) {
     releaseInputs();
+    if (enabled !== viewOnly) desktop?.clearAnnotation();
     setSecondary(false);
     viewOnly = enabled;
-    if (active?.role === 'controller') native.setViewerClipboard?.(!enabled && active.control && active.phase?.connected);
+    if (active?.role === 'controller')
+      native.setViewerClipboard?.(!enabled && active.control && active.phase?.connected, active.clipboardTextSync);
     syncViewerKeys();
     active?.setClipboardViewing(enabled);
     const keyboard = !enabled && active?.keyboard;
@@ -517,7 +640,7 @@
     const point = position(event, true);
     if (!canControlViewer() || !point || ![0, 1, 2].includes(event.button)) return;
     event.preventDefault();
-    stage.focus({ preventScroll: true });
+    focusRemoteStage();
     syncViewerKeys();
     stage.setPointerCapture(event.pointerId);
     const button = secondary ? 2 : event.button;
@@ -537,6 +660,20 @@
       lastTouchTap = undefined;
       sendInput('down', { ...point, button });
     }
+  });
+  function sendMouseDrag(event, pointer, point) {
+    if (event.timeStamp < (pointer.lastMouseMove ?? -Infinity)) return;
+    pointer.lastMouseMove = event.timeStamp;
+    if (point.x === pointer.lastX && point.y === pointer.lastY) return;
+    pointer.lastX = point.x;
+    pointer.lastY = point.y;
+    sendInput('move', point);
+  }
+  if (native.platform === 'windows') stage.addEventListener('pointerrawupdate', event => {
+    const pointer = controls.get(event.pointerId);
+    if (event.pointerType !== 'mouse' || !pointer || gestureMode || !canControlViewer()) return;
+    const point = position(event);
+    if (point) sendMouseDrag(event, pointer, point);
   });
   stage.addEventListener('pointermove', event => {
     if (!canControlViewer()) return;
@@ -558,7 +695,8 @@
       if (Math.hypot(event.clientX - pointer.startX, event.clientY - pointer.startY) < touchDragDistance) return;
       beginTouchDrag(pointer);
     }
-    if (pointer || event.pointerType === 'mouse') sendInput('move', point);
+    if (native.platform === 'windows' && pointer && event.pointerType === 'mouse') sendMouseDrag(event, pointer, point);
+    else if (pointer || event.pointerType === 'mouse') sendInput('move', point);
   });
   stage.addEventListener('pointerup', event => {
     const pointer = controls.get(event.pointerId);
@@ -593,9 +731,12 @@
   }, { passive: false });
   function syncViewerKeys() {
     native.viewerKeys?.(!!(document.hasFocus() && document.activeElement === stage && !remote.hidden &&
-      active?.role === 'controller' && active.keyboard && active.phase?.connected && !viewOnly));
+      active?.role === 'controller' && active.keyboard && active.captureMode !== 'frames' && active.phase?.connected && !viewOnly));
   }
-  stage.addEventListener('focus', syncViewerKeys);
+  stage.addEventListener('focus', () => {
+    if (active?.captureMode === 'frames' && active.keyboard && !viewOnly) focusRemoteStage();
+    syncViewerKeys();
+  });
   stage.addEventListener('blur', () => { native.viewerKeys?.(false); releaseInputs(); });
   window.addEventListener('focus', syncViewerKeys);
   native.onViewerKey?.((action, code) => {
@@ -603,6 +744,7 @@
   });
   for (const [eventType, action] of [['keydown', 'keyDown'], ['keyup', 'keyUp']]) {
     stage.addEventListener(eventType, event => {
+      if (active?.captureMode === 'frames') return;
       if (!canControlViewer() || !active.keyboard || !event.code || event.code === 'Unidentified') return;
       event.stopPropagation();
       if (action === 'keyUp' && clipboardKeys.delete(event.code)) {
@@ -669,6 +811,63 @@
   }
 
   const typing = $('touch-typing');
+  const phoneTyping = native.platform === 'windows' ? document.createElement('textarea') : null;
+
+  function focusRemoteStage() {
+    const target = phoneTyping && active?.captureMode === 'frames' && active.keyboard && !viewOnly ? phoneTyping : stage;
+    target.focus({ preventScroll: true });
+  }
+
+  if (phoneTyping) {
+    phoneTyping.className = 'remote-phone-typing';
+    phoneTyping.tabIndex = -1;
+    phoneTyping.setAttribute('aria-label', '手机远程文本输入');
+    phoneTyping.autocomplete = 'off';
+    phoneTyping.spellcheck = false;
+    stage.append(phoneTyping);
+    let composing = false;
+    let commitTimer;
+    const editKeys = new Set(['Backspace', 'Delete', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Tab']);
+    function commitPhoneText() {
+      if (composing) return;
+      const text = Array.from(phoneTyping.value);
+      phoneTyping.value = '';
+      if (!canControlViewer() || !active.keyboard || active.captureMode !== 'frames') return;
+      for (let i = 0; i < text.length; i += 128) sendInput('text', { text: text.slice(i, i + 128).join('') });
+    }
+    phoneTyping.addEventListener('compositionstart', () => { clearTimeout(commitTimer); composing = true; });
+    phoneTyping.addEventListener('compositionend', () => {
+      composing = false;
+      commitTimer = setTimeout(commitPhoneText, 0);
+    });
+    phoneTyping.addEventListener('input', event => {
+      if (event.isComposing || composing) return;
+      clearTimeout(commitTimer);
+      commitPhoneText();
+    });
+    phoneTyping.addEventListener('keydown', event => {
+      if (composing || event.isComposing || event.keyCode === 229 || !canControlViewer()) return;
+      if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.code === 'KeyC') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        if (active.phase.clipboard?.ready) void active.phase.clipboard.copy();
+        else toast('手机剪贴板尚未就绪，请重新连接后重试。');
+        return;
+      }
+      const selectAll = event.ctrlKey && !event.altKey && !event.metaKey && event.code === 'KeyA';
+      if (!selectAll && (!editKeys.has(event.key) || event.altKey || event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      sendInput('keyDown', { code: selectAll ? 'SelectAll' : event.key });
+    });
+    phoneTyping.addEventListener('blur', () => {
+      clearTimeout(commitTimer);
+      composing = false;
+      phoneTyping.value = '';
+      releaseInputs();
+    });
+  }
   if (native.platform !== 'android') {
     typing.addEventListener('compositionend', () => sendTyping(typing));
     typing.addEventListener('input', event => { if (!event.isComposing) sendTyping(typing); });
@@ -711,6 +910,85 @@
   video.addEventListener('loadeddata', revealVideo);
 
   $('settings-button').addEventListener('click', showSettings);
+  const idleField = $('idle-minutes');
+  const idleValue = $('idle-minutes-value');
+  function showIdleValue() {
+    idleField.value = String(idleMinutes);
+    if (idleValue) idleValue.textContent = idleMinutes ? `${idleMinutes} 分钟` : '关闭';
+  }
+  function saveIdleMinutes() {
+    const value = idleField.valueAsNumber;
+    if (!idleField.checkValidity() || !Number.isInteger(value)) {
+      idleField.reportValidity();
+      return false;
+    }
+    idleMinutes = value;
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+    resetIdleTimer(active);
+    try { localStorage.setItem('flash.idleMinutes', String(value)); } catch { /* Applies for this run. */ }
+    showIdleValue();
+    return true;
+  }
+  showIdleValue();
+  if (idleDialog) {
+    $('idle-minutes-button').addEventListener('click', () => {
+      showIdleValue();
+      idleDialog.showModal();
+    });
+    $('close-idle-minutes').addEventListener('click', () => idleDialog.close());
+    $('idle-minutes-form').addEventListener('submit', event => {
+      event.preventDefault();
+      if (saveIdleMinutes()) idleDialog.close();
+    });
+  } else {
+    idleField.addEventListener('change', () => {
+      if (!saveIdleMinutes()) showIdleValue();
+    });
+  }
+  $('crash-logs').addEventListener('click', () => {
+    void native.showCrashLogs?.().catch(() => toast('无法打开崩溃日志。'));
+  });
+
+  const proxyField = $('network-proxy');
+  const proxyError = $('proxy-error');
+  const proxyForm = $('proxy-form');
+  let savedProxy = '';
+  void native.getNetworkProxy?.().then(value => {
+    savedProxy = value || '';
+    if (!proxyField.value) proxyField.value = savedProxy;
+  }).catch(() => {});
+  if (proxyDialog) {
+    $('network-proxy-button').addEventListener('click', () => {
+      proxyField.value = savedProxy;
+      proxyError.hidden = true;
+      proxyDialog.showModal();
+    });
+    $('close-proxy').addEventListener('click', () => proxyDialog.close());
+  }
+  proxyForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const value = proxyField.value.trim().toLowerCase();
+    const port = /^(?:http|socks5):\/\/(?:[\w.-]+|\[[\da-f:]+\]):(\d{1,5})$/.exec(value)?.[1];
+    if (value && value !== 'direct' && !(Number(port) >= 1 && Number(port) <= 65535)) {
+      proxyError.textContent = '请输入带端口的 HTTP 或 SOCKS5 代理地址。';
+      proxyError.hidden = false;
+      return;
+    }
+    const submit = proxyForm.querySelector('[type="submit"]');
+    submit.disabled = true;
+    try {
+      await native.setNetworkProxy(value);
+      proxyError.hidden = true;
+      proxyField.value = savedProxy = value;
+      proxyDialog?.close();
+      void accounts.updateServer();
+      toast('网络代理已保存');
+    } catch {
+      proxyError.textContent = '无法应用网络代理，请检查地址和当前会话状态。';
+      proxyError.hidden = false;
+    } finally { submit.disabled = Boolean(active); }
+  });
   $('close-settings').addEventListener('click', () => settings.close());
   $('settings-form').addEventListener('submit', event => {
     event.preventDefault();
@@ -730,6 +1008,9 @@
   });
 
   $('create-button').addEventListener('click', () => startAssistance('host'));
+  $('accessibility-button')?.addEventListener('click', () => {
+    void native.openAccessibility?.().catch(() => toast('无法打开系统无障碍设置。'));
+  });
   $('join-form').addEventListener('submit', event => {
     event.preventDefault();
     void startAssistance('controller');
@@ -743,10 +1024,16 @@
       toast('邀请码已复制');
     } catch { toast('可长按或选中邀请码手动复制'); }
   });
-  function approveRequest(event, control) {
-    if (desktop && !event.isTrusted) return;
+  async function approveRequest(event, control) {
+    if (!event.isTrusted) return;
+    const session = active;
+    if (control && native.accessibilityReady && !await native.accessibilityReady().catch(() => false)) {
+      toast('请先在系统无障碍设置中开启闪控远程触控。');
+      return;
+    }
+    if (!session || active !== session || !approval.open) return;
     approval.close();
-    active?.approve(control);
+    void session.approve(control);
   }
   $('approve-button').addEventListener('click', event => approveRequest(event, false));
   $('approve-control-button').addEventListener('click', event => approveRequest(event, true));
@@ -795,10 +1082,12 @@
   const isBusy = () => Boolean(active);
   const getServer = () => serverUrl;
   if (native.platform === 'windows') {
-    desktop = FlashDesktop.setupDesktop({ serverAddress: getServer, isBusy, setViewOnly, releaseInputs, toast, stop: askToStop, openAccount: mode => accounts.open(mode),
+    desktop = FlashDesktop.setupDesktop({ serverAddress: getServer, isBusy, setViewOnly, releaseInputs, pictureBounds, toast, stop: askToStop, openAccount: mode => accounts.open(mode),
       accessChanged(kind, enabled) {
-        if (kind === 'account') accounts?.updateIncoming();
-        else if (kind === 'assist') {
+        if (kind === 'account') {
+          accounts?.updateIncoming();
+          if (!enabled && active?.role === 'host' && active.waitingForUnlock) stop();
+        } else if (kind === 'assist') {
           $('create-button').disabled = !enabled || isBusy();
           if (!enabled && active?.role === 'host' && !active.pairing && !active.captureStarted) stop();
         } else if (kind === 'files' && !enabled && active?.role === 'host' && !active.pairing && active.phase?.files) {
@@ -825,7 +1114,7 @@
   updateServerLabel();
   setLocked(false);
   if (native.platform === 'android') android = globalThis.FlashAndroid?.setup({
-    accounts, toast, setViewOnly, sendInput, releaseInputs,
+    accounts, toast, setViewOnly, sendInput, releaseInputs, stopConnection: stop,
     getSession: () => active,
     setViewerVisible(visible) {
       if (active?.role !== 'controller' || !active.captureMode) return;

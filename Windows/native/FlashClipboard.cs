@@ -122,7 +122,7 @@ internal static class FlashClipboard
         finally { CloseClipboard(); }
     }
 
-    private static IntPtr Allocate(byte[] bytes)
+    internal static IntPtr Allocate(byte[] bytes)
     {
         IntPtr memory = GlobalAlloc(2, (UIntPtr)(uint)bytes.Length);
         if (memory == IntPtr.Zero) return memory;
@@ -131,6 +131,16 @@ internal static class FlashClipboard
         try { Marshal.Copy(bytes, 0, locked, bytes.Length); }
         finally { GlobalUnlock(memory); }
         return memory;
+    }
+
+    internal static byte[] DropData(string[] entries)
+    {
+        byte[] paths = Encoding.Unicode.GetBytes(String.Join("\0", entries) + "\0\0");
+        byte[] payload = new byte[20 + paths.Length];
+        payload[0] = 20;
+        payload[16] = 1;
+        Array.Copy(paths, 0, payload, 20, paths.Length);
+        return payload;
     }
 
     private static int Publish(string kind, uint sequence, long target)
@@ -146,16 +156,7 @@ internal static class FlashClipboard
         }
         if (entries.Count == 0 || (kind == "text" && (entries.Count != 1 || entries[0].Length > MaxText))) return 1;
         bool files = kind == "files";
-        byte[] payload;
-        if (files)
-        {
-            byte[] paths = Encoding.Unicode.GetBytes(String.Join("\0", entries.ToArray()) + "\0\0");
-            payload = new byte[20 + paths.Length];
-            payload[0] = 20;
-            payload[16] = 1;
-            Array.Copy(paths, 0, payload, 20, paths.Length);
-        }
-        else payload = Encoding.Unicode.GetBytes(entries[0] + "\0");
+        byte[] payload = files ? DropData(entries.ToArray()) : Encoding.Unicode.GetBytes(entries[0] + "\0");
 
         return PublishFormats(sequence, target, files ? Files : UnicodeText, payload,
             files ? RegisterClipboardFormat("Preferred DropEffect") : 0, files ? BitConverter.GetBytes(1u) : null);
@@ -296,6 +297,8 @@ internal static class FlashClipboard
     {
         try
         {
+            if (args.Length == 3 && args[0] == "virtual") return FlashVirtualClipboard.Run(args[1], args[2]);
+            if (args.Length == 3 && args[0] == "progress") return FlashCopyProgress.Run(args[1], args[2]);
             if (args.Length == 1 && args[0] == "stamp") { Console.WriteLine(Stamp()); return 0; }
             uint sequence;
             if (args.Length == 2 && args[0] == "image" && UInt32.TryParse(args[1], out sequence)) return WriteImage(sequence);

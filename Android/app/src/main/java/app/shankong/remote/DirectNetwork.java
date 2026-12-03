@@ -23,6 +23,7 @@ final class DirectNetwork implements AutoCloseable {
     private final ConnectivityManager.NetworkCallback defaultNetwork = new RouteCallback();
     private final ConnectivityManager.NetworkCallback physicalNetworks = new RouteCallback();
     private Network boundNetwork;
+    private boolean usingCustomProxy;
     private boolean closed;
 
     DirectNetwork(Context context) {
@@ -38,22 +39,41 @@ final class DirectNetwork implements AutoCloseable {
 
     private SignalingTunnel tunnel;
 
-    void useDirectWebViewProxy(Executor executor, Runnable onReady) {
+    void configureWebViewProxy(String proxy, Executor executor, Runnable onReady) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
             ProxyConfig.Builder config = new ProxyConfig.Builder();
-            if (connectivity != null && !BuildConfig.SIGNAL_URL.isEmpty() &&
+            SignalingTunnel previous = tunnel;
+            SignalingTunnel replacement = null;
+            boolean custom = !proxy.isEmpty() && !"direct".equals(proxy);
+            if (custom) {
+                config.addProxyRule(proxy).addBypassRule("appassets.androidplatform.net");
+            } else if (proxy.isEmpty() && connectivity != null && !BuildConfig.SIGNAL_URL.isEmpty() &&
                     WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS)) {
                 try {
                     URI endpoint = URI.create(BuildConfig.SIGNAL_URL);
                     String host = endpoint.getHost();
                     if ("wss".equalsIgnoreCase(endpoint.getScheme()) && host != null && host.matches("[a-zA-Z0-9.-]+")) {
                         int port = endpoint.getPort() < 0 ? 443 : endpoint.getPort();
-                        tunnel = new SignalingTunnel(connectivity, host, port, BuildConfig.SIGNAL_CONNECT_HOST);
-                        config.addProxyRule("127.0.0.1:" + tunnel.port()).addBypassRule(host).setReverseBypassEnabled(true);
+                        replacement = new SignalingTunnel(connectivity, host, port, BuildConfig.SIGNAL_CONNECT_HOST);
+                        config.addProxyRule("127.0.0.1:" + replacement.port()).addBypassRule(host).setReverseBypassEnabled(true);
                     }
                 } catch (java.io.IOException | IllegalArgumentException ignored) { /* Use the normal route. */ }
             }
-            ProxyController.getInstance().setProxyOverride(config.addDirect().build(), executor, onReady);
+            if (!custom) config.addDirect();
+            try {
+                ProxyController.getInstance().setProxyOverride(config.build(), executor, () -> {
+                    if (previous != null) previous.close();
+                    if (!closed) onReady.run();
+                });
+                tunnel = replacement;
+                usingCustomProxy = custom;
+                if (connectivity != null) updateRoute();
+            } catch (RuntimeException error) {
+                if (replacement != null) replacement.close();
+                throw error;
+            }
+        } else if (!proxy.isEmpty()) {
+            throw new UnsupportedOperationException("WebView proxy override unavailable");
         } else {
             onReady.run();
         }
@@ -89,6 +109,10 @@ final class DirectNetwork implements AutoCloseable {
 
     @SuppressWarnings("deprecation") // Re-evaluate existing networks when the VPN or an underlying link changes.
     private void updateRoute() {
+        if (usingCustomProxy) {
+            clearBinding();
+            return;
+        }
         Network active = connectivity.getActiveNetwork();
         NetworkCapabilities activeCapabilities = active == null ? null : connectivity.getNetworkCapabilities(active);
         if (activeCapabilities != null && activeCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {

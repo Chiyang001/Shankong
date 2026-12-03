@@ -12,6 +12,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
@@ -19,6 +20,10 @@ import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.Image;
 import android.media.ImageReader;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioPlaybackCaptureConfiguration;
+import android.media.AudioRecord;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
@@ -31,6 +36,8 @@ import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.view.Display;
 
+import androidx.annotation.RequiresApi;
+
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 
@@ -41,9 +48,10 @@ public final class CaptureService extends Service {
     private static final String EXTRA_CONSENT = "consent";
     private static final String CHANNEL_ID = "screen-sharing";
     private static final int NOTIFICATION_ID = 1;
-    private static final int MAX_FRAME_EDGE = 960;
+    private static final int MAX_FRAME_EDGE = 1440;
     private static final int MAX_JPEG_BYTES = 220 * 1024;
-    private static final int FRAME_INTERVAL_MS = 100;
+    private static final int FRAME_INTERVAL_MS = 31;
+    private static final int CONSTRAINED_FRAME_INTERVAL_MS = 48;
 
     // Activity and service entry points both run on the main thread.
     private static CaptureSession pending;
@@ -71,6 +79,11 @@ public final class CaptureService extends Service {
         }
         // A pending start still has to acknowledge the foreground service contract.
         // onStartCommand checks the invalidated session and stops it after doing so.
+    }
+
+    static void stopPlayback(CaptureSession session) {
+        if (running != null && running.session == session && running.capture != null)
+            running.capture.stopPlayback();
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -215,6 +228,7 @@ public final class CaptureService extends Service {
         private Point confirmedContentSize;
         private long lastFrame;
         private boolean displayListenerRegistered;
+        private AudioRecord playback;
 
         CaptureWorker(CaptureSession target, Intent consent) {
             this.target = target;
@@ -230,6 +244,7 @@ public final class CaptureService extends Service {
         void close() {
             if (worker == null) return;
             worker.post(() -> {
+                stopPlayback();
                 if (displayListenerRegistered) displays.unregisterDisplayListener(this);
                 if (virtualDisplay != null) virtualDisplay.release();
                 if (reader != null) reader.close();
@@ -268,6 +283,7 @@ public final class CaptureService extends Service {
                 if (Build.VERSION.SDK_INT < 34) target.fullDisplay = true;
                 displays.registerDisplayListener(this, worker);
                 displayListenerRegistered = true;
+                if (target.sharePlaybackAudio && Build.VERSION.SDK_INT >= 29) openPlayback();
                 target.ready = true;
                 main.post(() -> {
                     if (!target.stopped) target.listener.onCaptureReady(target);
@@ -275,6 +291,71 @@ public final class CaptureService extends Service {
             } catch (RuntimeException error) {
                 target.invalidate();
                 main.post(() -> endSession("系统未能开始录屏，请确认你已经允许共享屏幕。"));
+            }
+        }
+
+        @RequiresApi(29)
+        private void openPlayback() {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
+            AudioRecord record = null;
+            try {
+                AudioPlaybackCaptureConfiguration config = new AudioPlaybackCaptureConfiguration.Builder(projection)
+                        .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                        .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                        .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                        .build();
+                AudioFormat format = new AudioFormat.Builder().setSampleRate(48000)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build();
+                int minimum = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_STEREO,
+                        AudioFormat.ENCODING_PCM_16BIT);
+                if (minimum <= 0) return;
+                record = new AudioRecord.Builder().setAudioPlaybackCaptureConfig(config)
+                        .setAudioFormat(format).setBufferSizeInBytes(Math.max(minimum, 7680)).build();
+                record.startRecording();
+                if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                    record.release();
+                    return;
+                }
+                synchronized (this) { playback = record; }
+                target.playbackAudioReady = true;
+                AudioRecord active = record;
+                new Thread(() -> pumpPlayback(active), "shankong-playback-audio").start();
+            } catch (RuntimeException error) {
+                synchronized (this) {
+                    if (record != null && playback == record) stopPlayback();
+                    if (record != null) record.release();
+                }
+            }
+        }
+
+        private synchronized void stopPlayback() {
+            if (playback == null) return;
+            try { playback.stop(); }
+            catch (IllegalStateException ignored) {}
+            playback = null;
+            target.playbackAudioReady = false;
+        }
+
+        private void pumpPlayback(AudioRecord record) {
+            byte[] pcm = new byte[3840];
+            try {
+                while (!target.stopped) {
+                    int read = record.read(pcm, 0, pcm.length);
+                    if (read <= 0 || record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) break;
+                    int bytes = read - read % 4;
+                    if (bytes == 0 || !target.active || keyguard.isDeviceLocked() ||
+                            !target.audioInFlight.compareAndSet(false, true)) continue;
+                    String data = Base64.encodeToString(pcm, 0, bytes, Base64.NO_WRAP);
+                    main.post(() -> target.listener.onCaptureAudio(target, data));
+                }
+            } catch (IllegalStateException ignored) {
+                // Revoking screen sharing can stop the audio input between reads.
+            } finally {
+                synchronized (this) {
+                    if (playback == record) stopPlayback();
+                    record.release();
+                }
             }
         }
 
@@ -352,18 +433,20 @@ public final class CaptureService extends Service {
             if (source != reader) return;
             try (Image image = source.acquireLatestImage()) {
                 long now = SystemClock.uptimeMillis();
+                boolean constrained = target.frameConstrained;
                 if (image == null || !target.active || target.stopped || keyguard.isDeviceLocked()
-                        || now - lastFrame < FRAME_INTERVAL_MS
+                        || now - lastFrame < (constrained ? CONSTRAINED_FRAME_INTERVAL_MS : FRAME_INTERVAL_MS)
                         || !target.frameInFlight.compareAndSet(false, true)) return;
                 lastFrame = now;
                 boolean delivered = false;
                 try {
                     copyPixels(image);
                     compressed.reset();
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 64, compressed);
+                    int quality = constrained ? 62 : 76;
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, quality, compressed);
                     if (compressed.size() > MAX_JPEG_BYTES) {
                         compressed.reset();
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 42, compressed);
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, quality - 16, compressed);
                     }
                     if (compressed.size() > 0 && compressed.size() <= MAX_JPEG_BYTES) {
                         String jpeg = Base64.encodeToString(compressed.toByteArray(), Base64.NO_WRAP);

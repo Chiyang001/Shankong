@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 
 internal sealed class FlashDxgi : IDisposable
 {
+    internal enum CaptureResult { Ready, Pending, Lost }
     private const int WaitTimeout = unchecked((int)0x887A0027);
     private const int Bgra8 = 87;
     private static readonly Guid FactoryId = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
@@ -42,6 +43,21 @@ internal sealed class FlashDxgi : IDisposable
         public uint RowPitch, DepthPitch;
     }
 
+    internal struct Region
+    {
+        public int Left, Top, Right, Bottom;
+        public Region(int left, int top, int right, int bottom)
+        {
+            Left = left; Top = top; Right = right; Bottom = bottom;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TextureBox
+    {
+        public uint Left, Top, Front, Right, Bottom, Back;
+    }
+
     [DllImport("dxgi.dll")]
     private static extern int CreateDXGIFactory1(ref Guid id, out IntPtr factory);
 
@@ -63,6 +79,9 @@ internal sealed class FlashDxgi : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate void GetTexture(IntPtr instance, out TextureDescription texture);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int CreateTexture(IntPtr instance, ref TextureDescription texture, IntPtr initial, out IntPtr created);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate void CopyTexture(IntPtr instance, IntPtr destination, IntPtr source);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate void CopyTextureRegion(IntPtr instance,
+        IntPtr destination, uint subresource, uint x, uint y, uint z, IntPtr source, uint sourceSubresource, ref TextureBox box);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int ReadChanges(IntPtr instance, uint size, IntPtr changes, out uint used);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int MapTexture(IntPtr instance, IntPtr texture, uint subresource, uint mode, uint flags, out MappedTexture mapped);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate void UnmapTexture(IntPtr instance, IntPtr texture, uint subresource);
 
@@ -83,9 +102,13 @@ internal sealed class FlashDxgi : IDisposable
     private readonly AcquireFrame acquire;
     private readonly ReleaseFrame releaseFrame;
     private readonly CopyTexture copy;
+    private readonly CopyTextureRegion copyRegion;
+    private readonly ReadChanges readDirty, readMoved;
     private readonly MapTexture map;
     private readonly UnmapTexture unmap;
     private bool hasFrame, pointerSeparate;
+    private IntPtr changeBuffer;
+    private uint changeCapacity;
 
     private FlashDxgi(IntPtr device, IntPtr context, IntPtr duplication, int width, int height)
     {
@@ -97,6 +120,9 @@ internal sealed class FlashDxgi : IDisposable
         acquire = Method<AcquireFrame>(duplication, 8);
         releaseFrame = Method<ReleaseFrame>(duplication, 14);
         copy = Method<CopyTexture>(context, 47);
+        copyRegion = Method<CopyTextureRegion>(context, 46);
+        readDirty = Method<ReadChanges>(duplication, 9);
+        readMoved = Method<ReadChanges>(duplication, 10);
         map = Method<MapTexture>(context, 14);
         unmap = Method<UnmapTexture>(context, 15);
     }
@@ -167,43 +193,72 @@ internal sealed class FlashDxgi : IDisposable
         }
     }
 
-    public bool Capture(uint timeout, Func<bool> cursorOnDisplay, Action<IntPtr, int> consume)
+    private bool acquiredDesktop;
+    private bool frameAcquired;
+
+    public CaptureResult Capture(bool includeCursor, Func<bool> cursorOnDisplay,
+        Action<IntPtr, int, bool, Region> consume, uint waitForUpdate, out bool changed)
     {
+        changed = false;
         IntPtr resource;
         FrameInfo info;
-        int status = acquire(duplication, timeout, out info, out resource);
-        if (status == WaitTimeout) return hasFrame;
-        if (status < 0) return false;
+        // Keep the frame acquired between reads so Windows can accumulate desktop changes.
+        ReleaseAcquiredFrame();
+        int status = acquire(duplication, acquiredDesktop ? waitForUpdate : 6u, out info, out resource);
+        if (status == WaitTimeout) return hasFrame ? CaptureResult.Ready : CaptureResult.Pending;
+        if (status < 0) return CaptureResult.Lost;
+        frameAcquired = true;
         IntPtr texture = IntPtr.Zero;
         try
         {
-            if (!hasFrame || info.LastMouseUpdateTime != 0) pointerSeparate = info.PointerVisible != 0;
-            // Some adapters draw the pointer in the desktop image. Fall back before emitting that frame.
-            if (!pointerSeparate && cursorOnDisplay()) return false;
-            // Mouse-only notifications do not change the pixels when the pointer is rendered by the viewer.
-            if (hasFrame && info.LastPresentTime == 0) return true;
-            Guid id = TextureId;
-            if (Marshal.QueryInterface(resource, ref id, out texture) < 0) return false;
-            if (staging == IntPtr.Zero)
+            bool mouseUpdated = !acquiredDesktop || info.LastMouseUpdateTime != 0;
+            acquiredDesktop = true;
+            bool wasSeparate = pointerSeparate;
+            if (mouseUpdated) pointerSeparate = info.PointerVisible != 0;
+            // Keep duplication alive when a composited pointer makes only this frame unsuitable.
+            if (!includeCursor && !pointerSeparate && cursorOnDisplay())
             {
-                TextureDescription desc;
-                Method<GetTexture>(texture, 10)(texture, out desc);
-                if (desc.Format != Bgra8 || desc.Width != Width || desc.Height != Height) return false;
-                desc.Usage = 3; // D3D11_USAGE_STAGING
-                desc.Bind = desc.Misc = 0;
-                desc.Cpu = 0x20000; // D3D11_CPU_ACCESS_READ
-                var create = Method<CreateTexture>(device, 5);
-                if (create(device, ref desc, IntPtr.Zero, out staging) < 0) return false;
+                hasFrame = false;
+                return CaptureResult.Pending;
             }
-            copy(context, staging, texture);
+            bool desktopUpdated = !hasFrame || info.LastPresentTime != 0;
+            bool redrawCursor = includeCursor && mouseUpdated && (pointerSeparate || wasSeparate);
+            if (!desktopUpdated && !redrawCursor) return CaptureResult.Ready;
+            var region = new Region(0, 0, Width, Height);
+            if (desktopUpdated)
+            {
+                Guid id = TextureId;
+                if (Marshal.QueryInterface(resource, ref id, out texture) < 0) return CaptureResult.Lost;
+                if (staging == IntPtr.Zero)
+                {
+                    TextureDescription desc;
+                    Method<GetTexture>(texture, 10)(texture, out desc);
+                    if (desc.Format != Bgra8 || desc.Width != Width || desc.Height != Height) return CaptureResult.Lost;
+                    desc.Usage = 3; // D3D11_USAGE_STAGING
+                    desc.Bind = desc.Misc = 0;
+                    desc.Cpu = 0x20000; // D3D11_CPU_ACCESS_READ
+                    var create = Method<CreateTexture>(device, 5);
+                    if (create(device, ref desc, IntPtr.Zero, out staging) < 0) return CaptureResult.Lost;
+                }
+                Region update;
+                if (hasFrame && !includeCursor && TryGetSmallUpdate(info.MetadataBytes, out update))
+                {
+                    region = update;
+                    var box = new TextureBox { Left = (uint)update.Left, Top = (uint)update.Top,
+                        Right = (uint)update.Right, Bottom = (uint)update.Bottom, Back = 1 };
+                    copyRegion(context, staging, 0, box.Left, box.Top, 0, texture, 0, ref box);
+                }
+                else copy(context, staging, texture);
+            }
             MappedTexture surface;
-            if (map(context, staging, 0, 1, 0, out surface) < 0) return false;
+            if (map(context, staging, 0, 1, 0, out surface) < 0) return CaptureResult.Lost;
             try
             {
-                if (surface.Pixels == IntPtr.Zero || surface.RowPitch < Width * 4) return false;
-                consume(surface.Pixels, (int)surface.RowPitch);
+                if (surface.Pixels == IntPtr.Zero || surface.RowPitch < Width * 4) return CaptureResult.Lost;
+                consume(surface.Pixels, (int)surface.RowPitch, includeCursor && pointerSeparate, region);
                 hasFrame = true;
-                return true;
+                changed = true;
+                return CaptureResult.Ready;
             }
             finally { unmap(context, staging, 0); }
         }
@@ -211,12 +266,62 @@ internal sealed class FlashDxgi : IDisposable
         {
             Release(ref texture);
             Release(ref resource);
-            releaseFrame(duplication);
         }
+    }
+
+    private bool TryGetSmallUpdate(uint metadataSize, out Region region)
+    {
+        region = new Region(Width, Height, 0, 0);
+        if (metadataSize == 0 || metadataSize > 65536) return false;
+        if (metadataSize > changeCapacity)
+        {
+            changeBuffer = changeBuffer == IntPtr.Zero ? Marshal.AllocHGlobal((int)metadataSize) :
+                Marshal.ReAllocHGlobal(changeBuffer, (IntPtr)metadataSize);
+            changeCapacity = metadataSize;
+        }
+        uint bytes;
+        if (readMoved(duplication, changeCapacity, changeBuffer, out bytes) < 0 || bytes > changeCapacity || bytes % 24 != 0) return false;
+        for (int i = 0; i < bytes; i += 24)
+        {
+            int x = Marshal.ReadInt32(changeBuffer, i), y = Marshal.ReadInt32(changeBuffer, i + 4);
+            int l = Marshal.ReadInt32(changeBuffer, i + 8), t = Marshal.ReadInt32(changeBuffer, i + 12);
+            int r = Marshal.ReadInt32(changeBuffer, i + 16), b = Marshal.ReadInt32(changeBuffer, i + 20);
+            // The source texture already contains the composed desktop. Refresh both ends of each move.
+            if (!Include(ref region, l, t, r, b) || !Include(ref region, x, y, x + (r - l), y + (b - t))) return false;
+        }
+        if (readDirty(duplication, changeCapacity, changeBuffer, out bytes) < 0 || bytes > changeCapacity || bytes % 16 != 0) return false;
+        for (int i = 0; i < bytes; i += 16)
+        {
+            if (!Include(ref region, Marshal.ReadInt32(changeBuffer, i), Marshal.ReadInt32(changeBuffer, i + 4),
+                Marshal.ReadInt32(changeBuffer, i + 8), Marshal.ReadInt32(changeBuffer, i + 12))) return false;
+        }
+        if (region.Left >= region.Right || region.Top >= region.Bottom) return false;
+        // Every I420 chroma sample covers a block of four pixels.
+        region.Left &= ~1; region.Top &= ~1;
+        region.Right = (region.Right + 1) & ~1; region.Bottom = (region.Bottom + 1) & ~1;
+        return (long)(region.Right - region.Left) * (region.Bottom - region.Top) <= (long)Width * Height / 2;
+    }
+
+    private bool Include(ref Region region, int left, int top, int right, int bottom)
+    {
+        if (left < 0 || top < 0 || right > Width || bottom > Height || left >= right || top >= bottom) return false;
+        region.Left = Math.Min(region.Left, left); region.Top = Math.Min(region.Top, top);
+        region.Right = Math.Max(region.Right, right); region.Bottom = Math.Max(region.Bottom, bottom);
+        return true;
+    }
+
+    private void ReleaseAcquiredFrame()
+    {
+        if (!frameAcquired) return;
+        frameAcquired = false;
+        releaseFrame(duplication);
     }
 
     public void Dispose()
     {
+        ReleaseAcquiredFrame();
+        if (changeBuffer != IntPtr.Zero) Marshal.FreeHGlobal(changeBuffer);
+        changeBuffer = IntPtr.Zero;
         Release(ref staging);
         Release(ref duplication);
         Release(ref context);

@@ -23,6 +23,13 @@ Var SkipShortcuts
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
+VIProductVersion "${NUMERIC_VERSION}"
+VIFileVersion "${NUMERIC_VERSION}"
+VIAddVersionKey /LANG=2052 "ProductName" "闪控"
+VIAddVersionKey /LANG=2052 "FileDescription" "闪控安装程序"
+VIAddVersionKey /LANG=2052 "ProductVersion" "${APP_VERSION}"
+VIAddVersionKey /LANG=2052 "FileVersion" "${APP_VERSION}"
+
 Function .onInit
 ${IfNot} ${IsNativeAMD64}
 ${OrIfNot} ${AtLeastWin10}

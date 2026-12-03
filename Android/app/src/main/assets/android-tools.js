@@ -64,6 +64,13 @@
         if (previousNetwork?.id === inbound.id && inbound.timestamp > previousNetwork.timestamp) {
           const rate = Math.max(0, (inbound.bytesReceived - previousNetwork.bytesReceived) * 8 / (inbound.timestamp - previousNetwork.timestamp));
           lines.push('接收码率 ' + (rate >= 1000 ? (rate / 1000).toFixed(1) + ' Mbps' : Math.round(rate) + ' kbps'));
+          for (const [label, duration, count] of [
+            ['视频缓冲', 'jitterBufferDelay', 'jitterBufferEmittedCount'], ['视频解码', 'totalDecodeTime', 'framesDecoded'],
+          ]) {
+            const samples = inbound[count] - previousNetwork[count];
+            const ms = (inbound[duration] - previousNetwork[duration]) * 1000 / samples;
+            if (samples > 0 && Number.isFinite(ms) && ms >= 0) lines.push(label + ' ' + ms.toFixed(1) + ' ms');
+          }
         }
         const lost = Math.max(0, inbound.packetsLost || 0);
         if (inbound.packetsReceived + lost) lines.push('丢包 ' + (100 * lost / (inbound.packetsReceived + lost)).toFixed(1) + '%');
@@ -548,8 +555,8 @@
   }
 
 
-  const resolutions = [480, 720, 1080, 1440, 2160];
-  const frameRates = [15, 30, 60, 90, 120, 144];
+  const resolutions = [0, 480, 720, 1080, 1440, 2160];
+  const frameRates = [0, 15, 30, 60, 90, 120, 144];
   const bitrates = [0, 8, 14, 30];
   let pendingQuality;
   let pendingDisplay;
@@ -573,14 +580,15 @@
   function applyVideoSettings(session) {
     if (!session?.viewerOptions) return false;
     const { bitrate, framerate, resolution } = requestedQuality(session);
-    if (!session.setViewerQuality(bitrate, framerate, resolution)) return false;
+    const applied = session.setViewerQuality(bitrate, framerate, resolution);
+    if (!applied) return false;
     clearTimeout(pendingQuality?.timer);
     const timer = setTimeout(() => {
       pendingQuality = undefined;
       viewerNote('android-video-settings', '画质设置未收到确认。');
       syncDrawer();
     }, 8000);
-    pendingQuality = { bitrate, framerate, resolution, timer };
+    pendingQuality = { ...applied, timer };
     viewerNote('android-video-settings', '正在应用画质…');
     syncDrawer();
     return true;
@@ -634,11 +642,36 @@
     return control;
   }
 
-  function drawerGroup(drawer, title) {
+  function drawerGroup(drawer, title, before = null) {
     const group = create('details', '', 'android-drawer-group');
     group.append(create('summary', title));
-    drawer.append(group);
+    drawer.insertBefore(group, before);
     return group;
+  }
+
+  function animateDrawerGroup(group) {
+    const summary = group.querySelector('summary');
+    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    let animation;
+    summary.addEventListener('click', event => {
+      if (event.defaultPrevented || reduceMotion.matches) return;
+      event.preventDefault();
+      const opening = !group.open || group.classList.contains('is-collapsing');
+      const start = group.getBoundingClientRect().height;
+      animation?.cancel();
+      group.open = true;
+      group.classList.toggle('is-collapsing', !opening);
+      const end = opening ? group.offsetHeight : summary.offsetHeight + group.offsetHeight - group.clientHeight;
+      animation = group.animate({ height: [`${start}px`, `${end}px`] }, {
+        duration: 230,
+        easing: 'cubic-bezier(.2, .7, .2, 1)',
+      });
+      animation.onfinish = () => {
+        group.open = opening;
+        group.classList.remove('is-collapsing');
+        animation = null;
+      };
+    });
   }
 
   function drawerToggle(title, action) {
@@ -688,12 +721,12 @@
     }
     drawerNote(display, 'android-display-note');
 
-    const quality = drawerGroup(drawer, '画质');
+    const quality = drawerGroup(drawer, '画质', general.nextElementSibling);
     const resolution = setting(quality, 'android-remote-resolution', '分辨率上限');
     const fps = setting(quality, 'android-remote-fps', '帧率上限');
     const bitrate = setting(quality, 'android-remote-bitrate', '码率上限');
-    resolution.append(...resolutions.map(value => new Option(value === 2160 ? '4K' : `${value}p`, value)));
-    fps.append(...frameRates.map(value => new Option(`${value} fps`, value)));
+    resolution.append(...resolutions.map(value => new Option(value === 0 ? '自动' : value === 2160 ? '4K' : `${value}p`, value)));
+    fps.append(...frameRates.map(value => new Option(value ? `${value} fps` : '自动', value)));
     bitrate.append(...bitrates.map(value => new Option(value ? `${value} Mbps` : '自动', value)));
     resolution.value = resolutions.includes(preferences.resolution) ? preferences.resolution : FlashSession.defaultVideoQuality.resolution;
     fps.value = frameRates.includes(preferences.framerate) ? preferences.framerate : FlashSession.defaultVideoQuality.framerate;
@@ -721,7 +754,7 @@
       $('remote-video').volume = preferences.volume / 100;
       savePreferences();
     });
-    const mute = drawerToggle('主控端静音', toggleAudio);
+    const mute = drawerToggle('被控端静音', toggleAudio);
     mute.id = 'android-remote-audio';
     sound.append(mute);
     drawerNote(sound, 'android-audio-note');
@@ -729,6 +762,8 @@
     const safety = $('android-viewer-safety');
     const privacy = drawerToggle('隐私屏保', () => requestScreenMode(getSession()?.privacyEnabled ? 'privacy-off' : 'privacy'));
     privacy.id = 'android-privacy';
+    const monitorPrivacy = drawerToggle('停用实体显示器', () => requestScreenMode(getSession()?.monitorsOff ? 'monitors-on' : 'monitors-off'));
+    monitorPrivacy.id = 'android-monitor-privacy';
     const preview = drawerToggle('保存设备预览', () => {
       preferences.preview = preferences.preview === false;
       if (!preferences.preview) for (const device of Object.values(preferences.devices ?? {})) delete device.thumbnail;
@@ -737,7 +772,7 @@
       deviceChanged(selected);
     });
     preview.id = 'android-remember-preview';
-    safety.append(privacy, preview);
+    safety.append(privacy, monitorPrivacy, preview);
 
     const more = drawerGroup(drawer, '工具');
     const capture = button('保存截图', null, '');
@@ -767,6 +802,7 @@
     const power = drawerGroup(drawer, '电源');
     power.id = 'android-viewer-power';
     power.append(button('重启被控电脑', () => openRemotePower('restart'), ''), button('关闭被控电脑', () => openRemotePower('shutdown'), ''));
+    drawer.querySelectorAll('details.android-drawer-group').forEach(animateDrawerGroup);
     syncDrawer();
   }
 
@@ -791,16 +827,9 @@
   }
 
   function toggleAudio() {
-    const video = $('remote-video');
     if ($('android-remote-audio').disabled) return;
-    preferences.muted = video.muted = !video.muted;
-    savePreferences();
-    if (!video.muted) void video.play().catch(() => {
-      video.muted = true;
-      syncDrawer();
-      toast('无法播放电脑声音，请重试。');
-    });
-    syncDrawer();
+    const session = getSession();
+    session?.requestHostAudioMute(!session.phase.hostAudioMuted);
   }
 
   function syncDrawer() {
@@ -814,11 +843,17 @@
     const privacy = $('android-privacy');
     privacy.setAttribute('aria-pressed', String(session?.privacyEnabled === true));
     privacy.disabled = !interactive || !session.screenModes || displayBusy || typeof session.privacyEnabled !== 'boolean';
+    const monitorPrivacy = $('android-monitor-privacy');
+    monitorPrivacy.hidden = !session?.monitorPrivacy;
+    monitorPrivacy.disabled = privacy.disabled;
+    monitorPrivacy.setAttribute('aria-pressed', String(session?.monitorsOff === true));
     const audio = $('android-remote-audio');
     const video = $('remote-video');
     const available = connected && session.receivesAudio && video.srcObject?.getAudioTracks().some(track => track.readyState === 'live');
-    audio.setAttribute('aria-pressed', String(Boolean(available && video.muted)));
-    audio.disabled = $('android-remote-volume').disabled = !available;
+    audio.setAttribute('aria-pressed', String(session?.phase?.hostAudioMuted === true));
+    audio.disabled = !interactive || !session.hostAudioMuteAllowed || !!session.phase.audioMuteRequest ||
+      typeof session.phase.hostAudioMuted !== 'boolean';
+    $('android-remote-volume').disabled = !available;
     const audioMessage = available ? '' : session?.receivesAudio ? '正在等待电脑声音…' : '电脑未共享系统声音。';
     const audioNote = $('android-audio-note');
     if (audioNote.textContent !== audioMessage) viewerNote(audioNote.id, audioMessage);
@@ -925,7 +960,7 @@
         nextPreviewAt = 0;
         if (transfer.deviceId !== sessionDevice(session)) transfer = { deviceId: sessionDevice(session), busy: {}, sent: [], received: [] };
         const video = $('remote-video');
-        video.muted = !session.receivesAudio || preferences.muted === true;
+        video.muted = !session.receivesAudio;
         video.volume = Number($('android-remote-volume').value) / 100;
         viewerNote('android-display-note');
         viewerNote('android-video-settings');
@@ -1008,7 +1043,7 @@
             (data.bitrate !== undefined && data.bitrate !== pendingQuality.bitrate)) break;
         clearTimeout(pendingQuality.timer);
         pendingQuality = undefined;
-        viewerNote('android-video-settings', data.ok ? (data.width && data.height ?
+        viewerNote('android-video-settings', data.ok ? (data.resolution > 0 && data.framerate > 0 && data.width && data.height ?
           `已应用 · ${data.width} × ${data.height}${data.fps > 0 ? ` · ${data.fps} fps` : ''}` : '已应用画质设置。') : '电脑未能应用所选画质。');
         break;
       case 'closed':

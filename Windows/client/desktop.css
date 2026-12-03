@@ -256,26 +256,39 @@ body.windows {
 .desktop-device-actions .button { white-space: nowrap; }
 .desktop-device-access {
   display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: 14px;
-  min-height: 176px;
-  padding: 24px;
+  grid-template-rows: minmax(0, 1fr) auto;
+  place-items: center;
+  gap: 12px;
+  width: calc(100% - 28px);
+  min-height: clamp(190px, 27vw, 320px);
+  padding: 18px clamp(14px, 3vw, 24px);
   margin: 0 14px;
+  border: 0;
   border-radius: 7px;
   background: #242424;
   color: #f3f3f3;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  white-space: normal;
 }
-.desktop-device-access { position: relative; isolation: isolate; overflow: hidden; min-height: clamp(190px, 27vw, 320px); }
+.desktop-device-access:disabled { opacity: 1; }
 #desktop-preview-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; z-index: -1; }
-.desktop-device-access:has(img:not([hidden])) { align-content: end; justify-items: start; background: #161616; }
-.desktop-device-access:has(img:not([hidden]))::after { content: ""; position: absolute; inset: 50% 0 0; background: linear-gradient(transparent, #000b); z-index: -1; }
-.desktop-device-access:has(img:not([hidden])) > .desktop-icon { display: none; }
+.desktop-device-access:has(img:not([hidden])) { background: #161616; }
+.desktop-device-access:has(img:not([hidden]))::after { content: ""; position: absolute; inset: 50% 0 0; background: linear-gradient(transparent, #000c); z-index: -1; }
+.desktop-preview-placeholder { display: grid; justify-items: center; gap: 10px; }
+.desktop-device-access:has(img:not([hidden])) .desktop-preview-placeholder { align-self: start; justify-self: start; }
+.desktop-device-access:has(img:not([hidden])) #desktop-preview-caption { padding: 3px 8px; border-radius: 4px; background: #000a; }
 #desktop-preview-caption { font-size: 13px; }
-.desktop-device-access > .desktop-icon { width: 43px; height: 43px; color: #c5c5c5; }
-.windows .desktop-device-access .button.primary { background: #f3f3f3; color: #202020; }
-.windows .desktop-device-access .button.primary:hover:not(:disabled) { background: #ddd; }
-.desktop-device-access p { margin: 0; font-size: 13px; }
+#desktop-preview-icon { width: 43px; height: 43px; color: #c5c5c5; }
+.desktop-device-access:has(img:not([hidden])) #desktop-preview-icon { display: none; }
+.desktop-device-access-action { display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 16px; font-weight: 600; }
+.desktop-device-access:disabled .desktop-device-access-action { color: #d0d0d0; font-size: 13px; font-weight: 400; }
+.desktop-device-access:disabled .desktop-device-access-action .desktop-icon { display: none; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .desktop-device-access-action { transition: transform var(--motion); }
+  .desktop-device-access:hover:not(:disabled) .desktop-device-access-action { transform: translateY(-4px) scale(1.07); }
+}
 .desktop-device-tools { display: flex; flex-wrap: wrap; gap: 10px; padding: 13px 16px; }
 .desktop-quick-start { margin-top: 20px; padding: 15px; border: 1px dashed var(--line-strong); border-radius: 8px; }
 .desktop-quick-start h2 { margin-bottom: 10px; font-size: 15px; }
@@ -459,7 +472,8 @@ body.windows {
 .desktop-setting-card.desktop-setting-summary { min-height: 58px; padding: 12px 19px; }
 .desktop-setting-value { padding: 4px 9px; border-radius: 6px; color: var(--muted); background: var(--surface-quiet); font-size: 13px; }
 .desktop-setting-actions { display: flex; flex-wrap: wrap; gap: 7px; }
-.desktop-setting-card #desktop-download-error { margin: 0; padding: 0 19px 14px; }
+.desktop-setting-card :is(#desktop-download-error, #privacy-background-error) { margin: 0; padding: 0 19px 14px; }
+.desktop-setting-note { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
 #desktop-shortcut-list .desktop-setting-row { min-height: 51px; }
 #desktop-shortcut-list button { min-width: 102px; font-variant-numeric: tabular-nums; }
 .desktop-setting-row input[type="checkbox"] {
@@ -494,6 +508,10 @@ body.windows {
   transform: translateX(16px);
 }
 .desktop-setting-row input[type="checkbox"]:disabled { opacity: .55; cursor: default; }
+.windows .desktop-setting-number { flex-wrap: nowrap; }
+.desktop-setting-number small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
+.desktop-setting-number-control { display: inline-flex; align-items: center; flex: none; gap: 8px; color: var(--muted); font-size: 13px; }
+.windows .desktop-setting-number-control input { width: 78px; text-align: right; }
 .windows select {
   appearance: base-select;
   align-items: center;
@@ -582,15 +600,11 @@ body.windows {
 [data-theme-choice="dark"] .desktop-theme-preview { --preview-sidebar: #3d3d3d; --preview-main: #252525; --preview-content: #363636; --preview-line: #575757; }
 [data-theme-choice="system"] .desktop-theme-preview { background: linear-gradient(90deg, var(--preview-sidebar) 26%, var(--preview-main) 26% 50%, #252525 50%); }
 [data-theme-choice="system"] .desktop-theme-preview::after { background: linear-gradient(90deg, #fff 27%, #363636 27%); }
-.windows #settings-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 0 9px; padding: 17px 19px 19px; }
-.windows #settings-form > :is(.dialog-heading, p, label) { grid-column: 1 / -1; }
-.windows #settings-form .field-title { margin: 14px 0 6px; }
-.windows #settings-form .primary { grid-area: 4 / 2; width: auto; margin: 0; white-space: nowrap; }
-.windows #settings-form .field-error { grid-row: 5; }
-.windows #settings-form .dialog-heading { grid-row: 1; }
-.windows #settings-form .dialog-heading + p { grid-row: 2; }
-.windows #settings-form .field-title { grid-row: 3; }
-.windows #server-url { grid-area: 4 / 1; }
+.windows .desktop-network-form { padding: 17px 19px 19px; }
+.windows .desktop-network-form .field-title { margin: 14px 0 6px; }
+.desktop-network-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; gap: 9px; }
+.windows .desktop-network-field .primary { width: auto; margin: 0; white-space: nowrap; }
+.windows .desktop-network-form .field-error { margin-top: 8px; }
 .windows #close-settings { display: none; }
 .windows .session-strip {
   --status-accent: var(--muted);
@@ -697,18 +711,47 @@ body.windows {
   background: var(--canvas);
   color: var(--remote-text);
 }
-.windows .remote-bar { z-index: 2; flex: none; min-height: 49px; padding: 6px 10px; border-color: var(--remote-line); background: var(--remote-bar); gap: 6px 12px; }
-.windows .remote-info, .windows .remote-actions { gap: 7px; }
-.windows .remote-info { min-width: 0; }
-.windows #remote-logo { width: 21px; height: 21px; border-radius: 4px; }
-.windows #remote-title { max-width: 170px; margin-right: 2px; color: var(--remote-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.remote-display { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding-left: 8px; border-left: 1px solid var(--remote-line); }
+.windows .remote-bar {
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 14px;
+  border-color: light-dark(#dddfe2, #3c3e42);
+  background: light-dark(#f8f9fa, #232426);
+}
+.windows .remote-info { grid-column: 1; flex-wrap: nowrap; gap: 9px; min-width: 0; }
+.windows #remote-logo { flex: none; border-radius: 7px; box-shadow: 0 0 0 1px light-dark(#0002, #fff2); }
+.remote-identity { display: grid; gap: 2px; min-width: 0; line-height: 1.2; }
+.windows #remote-title {
+  margin: 0;
+  overflow: hidden;
+  color: var(--remote-text);
+  font-size: 14px;
+  font-weight: 620;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.remote-display {
+  display: flex;
+  grid-column: 2;
+  align-items: center;
+  justify-self: center;
+  gap: 4px;
+  max-width: min(46vw, 520px);
+  min-width: 0;
+  padding: 3px;
+  border: 1px solid light-dark(#e0e3e8, #3d4045);
+  border-radius: 11px;
+  background: light-dark(#edf0f3, #2a2c30);
+}
 .remote-desktop-tabs {
   display: flex;
-  gap: 5px;
-  max-width: min(42vw, 420px);
+  gap: 2px;
   min-width: 0;
-  padding-block: 2px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
@@ -717,29 +760,34 @@ body.windows {
   display: flex;
   align-items: center;
   flex: none;
-  padding-right: 4px;
-  border-radius: 10px;
-  background: light-dark(#e9e9e9, #373737);
-  color: light-dark(#444, #dadada);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--remote-muted);
 }
-.remote-desktop-item:has(.remote-desktop-tab:hover:not(:disabled)) { background: light-dark(#dedede, #444); color: var(--remote-text); }
-.remote-desktop-item.selected { background: light-dark(#d4e9f7, #153f58); color: light-dark(#143e55, #f0f8ff); }
+.remote-desktop-item:has(.remote-desktop-tab:hover:not(:disabled)) { background: light-dark(#e0e5eb, #383b41); color: var(--remote-text); }
+.remote-desktop-item.selected {
+  border-color: light-dark(#c7d8ec, #405979);
+  background: light-dark(#dfebf8, #32445c);
+  color: light-dark(#204f7b, #dfedff);
+}
 .remote-desktop-tab {
   display: flex;
   align-items: center;
   flex: none;
   gap: 6px;
-  min-height: 32px;
-  padding: 0 6px 0 9px;
+  min-height: 28px;
+  padding: 0 9px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   font-size: 12px;
+  font-weight: 550;
   white-space: nowrap;
 }
-.remote-desktop-tab .desktop-icon { width: 15px; height: 15px; color: light-dark(#276b8d, #75bddf); }
-.remote-desktop-item.selected .desktop-icon { color: light-dark(#164f70, #8cd6f6); }
+.remote-desktop-tab .desktop-icon { width: 15px; height: 15px; }
+.remote-desktop-item:has(.remote-desktop-close:not([hidden])) { padding-right: 3px; }
+.remote-desktop-item:has(.remote-desktop-close:not([hidden])) .remote-desktop-tab { padding-right: 5px; }
 .remote-desktop-tab[aria-pressed="true"]:disabled { opacity: 1; }
 .remote-desktop-close { display: grid; flex: none; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; }
 .remote-desktop-item button:focus-visible { outline-offset: -2px; }
@@ -755,14 +803,32 @@ body.windows {
 .remote-desktop-close[hidden] { display: none; }
 .remote-desktop-close:disabled { color: var(--remote-muted); opacity: .75; }
 .remote-desktop-close:hover:not(:disabled) { background: light-dark(#00000014, #ffffff24); }
-.remote-elapsed { color: var(--remote-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.remote-elapsed { color: var(--remote-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .windows .route { padding: 3px 6px; border: 1px solid var(--remote-line); border-radius: 4px; background: var(--remote-surface); color: var(--remote-muted); }
 .windows #route-label[data-connected="true"] { color: var(--remote-text); }
-.windows .remote-actions { position: relative; }
+.windows .remote-actions { position: relative; grid-column: 3; justify-self: end; }
 .windows .remote .button.quiet, .windows .remote .key-bar button { min-height: 31px; border-color: var(--remote-line); background: var(--remote-surface); color: var(--remote-text); }
 .windows .remote .button.quiet:hover:not(:disabled), .windows .remote .button.quiet[aria-expanded="true"], .windows .remote .button.quiet[aria-pressed="true"], .windows .remote .key-bar button:hover { background: light-dark(#e6e6e6, #494949); }
-.windows .remote #remote-options.button.quiet { border: 0; background: transparent; box-shadow: none; }
-.windows .remote #remote-options[aria-expanded="true"] { text-decoration: underline; text-underline-offset: 3px; }
+.windows .remote-bar #remote-options.button.quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-color: light-dark(#dcdfe4, #42454a);
+  border-radius: 8px;
+  background: light-dark(#fff, #2e3034);
+  box-shadow: 0 1px 1px #0001;
+  color: var(--remote-text);
+  font-weight: 600;
+}
+.windows .remote-bar #remote-options.button.quiet:is(:hover, [aria-expanded="true"]) {
+  border-color: light-dark(#c7d8ec, #506788);
+  background: light-dark(#edf4fb, #343f50);
+  color: light-dark(#204f7b, #dfedff);
+}
+.windows .remote-bar #remote-options .desktop-icon { width: 16px; height: 16px; }
 .windows .remote .button.danger { border-color: var(--line-strong); background: var(--danger-surface); color: var(--remote-text); }
 .windows .remote .button.danger:hover { background: light-dark(#e3e3e3, #484848); }
 .windows .remote .key-bar { padding: 7px 10px; border-bottom: 1px solid var(--remote-line); background: var(--remote-bar); }
@@ -828,7 +894,8 @@ body.windows {
 .remote-menu-list button[aria-expanded="true"] :is(.desktop-icon), .remote-menu-list button[aria-expanded="true"]::after { color: var(--menu-accent); }
 .remote-menu-list kbd { margin-left: auto; color: var(--menu-muted); font: 10px system-ui; }
 .remote-quality-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; min-width: 0; margin: 4px 0 8px; padding: 4px; border: 0; }
-#remote-resolution { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+#remote-resolution { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#remote-framerate { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .remote-quality-options legend { padding: 2px 4px; color: var(--remote-muted); font-size: 12px; }
 .remote-quality-options label { position: relative; min-height: 30px; display: grid; place-items: center; padding: 3px; border: 1px solid var(--menu-border); border-radius: 6px; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .remote-quality-options input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
@@ -874,6 +941,7 @@ button[aria-pressed="true"] .remote-toggle::after { transform: translateX(12px);
 }
 @media (forced-colors: active) {
   .desktop-settings-tabs button[aria-selected="true"], .desktop-theme-options button[aria-pressed="true"] { border-color: Highlight; }
+  .remote-desktop-item.selected { border-color: Highlight; }
   .desktop-setting-row input[type="checkbox"] { appearance: auto; width: 18px; height: 18px; flex-basis: 18px; }
   .desktop-setting-row input[type="checkbox"]::before { display: none; }
 }
@@ -896,9 +964,8 @@ button[aria-pressed="true"] .remote-toggle::after { transform: translateX(12px);
   .desktop-setting-head, .desktop-setting-card > .desktop-setting-row:not(.desktop-setting-head), #desktop-shortcut-list .desktop-setting-row, .desktop-setting-card.desktop-setting-summary { padding-inline: 14px; }
   .desktop-theme-options { gap: 7px; padding-inline: 14px; }
   .desktop-theme-options button { padding-inline: 6px; }
-  .windows #settings-form { padding-inline: 14px; }
-  .windows #remote-title { max-width: 123px; }
-  .windows .remote-actions > button > .desktop-icon { display: none; }
+  .windows .desktop-network-form { padding-inline: 14px; }
+  .windows .remote-bar { gap: 8px; padding-inline: 10px; }
   .windows .session-strip { padding: 13px; gap: 9px; }
   .windows .strip-indicator { width: 34px; height: 34px; }
   .windows #account-dialog { width: min(398px, calc(100% - 28px)); }
@@ -906,25 +973,66 @@ button[aria-pressed="true"] .remote-toggle::after { transform: translateX(12px);
   .desktop-auth-art { display: none; }
 }
 
+@media (max-width: 490px) {
+  .windows .remote-info { gap: 6px; }
+  .windows #remote-logo { width: 22px; height: 22px; }
+  .windows #remote-title { font-size: 12px; }
+  .windows .remote-bar #remote-options.button.quiet { width: 34px; padding: 0; }
+  .windows .remote-bar .remote-options-label { display: none; }
+}
 
 .windows .remote #remote-privacy[aria-pressed="true"] { background: var(--selection-fill); color: var(--remote-text); }
 
 .windows .remote :is(#right-click, #keys-button, #remote-home, #route-label),
 .windows .remote:fullscreen .remote-bar { display: none; }
-.windows .remote:fullscreen > #remote-options {
-  position: absolute; z-index: 4; width: 38px; height: 32px; padding: 0; font-size: 0; gap: 0;
+.windows .remote:fullscreen > #remote-options.button.quiet {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 1px solid var(--remote-line);
+  border-radius: 10px;
+  background: var(--remote-surface);
+  box-shadow: 0 2px 9px #0004;
+  text-decoration: none;
   touch-action: none;
+  transition: translate 180ms ease, background-color 150ms ease;
 }
-.windows .remote:fullscreen > #remote-options .desktop-icon { display: inline-block; width: 18px; height: 18px; }
+.windows .remote:fullscreen > #remote-options[data-dock-edge="top"] { translate: 0 calc(11px - 100%); }
+.windows .remote:fullscreen > #remote-options[data-dock-edge="left"] { translate: calc(11px - 100%) 0; }
+.windows .remote:fullscreen > #remote-options[data-dock-edge="right"] { translate: calc(100% - 11px) 0; }
+.windows .remote:fullscreen > #remote-options:is([data-dock-active], :focus-visible, [aria-expanded="true"], [data-dragging]) {
+  translate: none;
+}
+.windows .remote:fullscreen > #remote-options.button.quiet:is(:hover, [aria-expanded="true"]) {
+  background: light-dark(#ebebeb, #414141);
+}
+@media (prefers-reduced-motion: reduce) {
+  .windows .remote:fullscreen > #remote-options.button.quiet { transition: none; }
+}
+.windows .remote:fullscreen > #remote-options .desktop-icon { display: block; width: 20px; height: 20px; }
+.windows .remote:fullscreen > #remote-options .remote-options-label { display: none; }
 .windows .remote:fullscreen > .remote-tools { right: auto; }
 .windows .remote .stage :is(#remote-video, #remote-canvas) { cursor: default; -webkit-user-drag: none; }
 
 .windows .remote :is(#fullscreen-button, #stop-remote, #permission-label) { display: none; }
 .windows #remote-menu-stop { color: light-dark(#ad2532, #ff7777); }
-.windows .remote #remote-new-desktop { flex: none; display: grid; place-items: center; width: 30px; min-height: 32px; padding: 0; border: 0; border-radius: 9px; box-shadow: none; background: transparent; }
-.windows .remote #remote-new-desktop:hover:not(:disabled) { background: light-dark(#e6e6e6, #3f3f3f); }
-.remote-add-icon { position: relative; display: block; width: 14px; height: 14px; }
-.remote-add-icon::before, .remote-add-icon::after { content: ''; position: absolute; inset: 6px 1px; background: currentColor; }
-.remote-add-icon::after { transform: rotate(90deg); }
-
+.windows .remote #remote-new-desktop {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--remote-muted);
+}
+.windows .remote #remote-new-desktop:hover:not(:disabled) { background: light-dark(#dfe5ed, #3b3f46); color: var(--remote-text); }
+.windows .remote #remote-new-desktop:focus-visible { outline-offset: -2px; }
 .windows .remote .stage.captured-cursor, .windows .remote .stage.captured-cursor :is(#remote-video, #remote-canvas) { cursor: none; }
