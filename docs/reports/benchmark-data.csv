@@ -1,0 +1,189 @@
+﻿date,product,tested_version,test_series,task,trial,metric,value,unit,sample_duration_s
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,1,first_visible_response,191,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,2,first_visible_response,170,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,3,first_visible_response,163,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,4,first_visible_response,191,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,5,first_visible_response,158,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,6,first_visible_response,154,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,7,first_visible_response,205,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,8,first_visible_response,154,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,1,first_visible_response,121,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,2,first_visible_response,103,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,3,first_visible_response,101,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,4,first_visible_response,118,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,5,first_visible_response,120,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,6,first_visible_response,109,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,7,first_visible_response,100,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,8,first_visible_response,116,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,1,first_visible_response,107,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,2,first_visible_response,175,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,3,first_visible_response,117,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,4,first_visible_response,132,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,5,first_visible_response,117,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,6,first_visible_response,164,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,7,first_visible_response,165,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,8,first_visible_response,146,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,1,90_percent_visible_response,243,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,2,90_percent_visible_response,220,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,3,90_percent_visible_response,229,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,4,90_percent_visible_response,251,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,5,90_percent_visible_response,225,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,6,90_percent_visible_response,221,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,7,90_percent_visible_response,241,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,open_window,8,90_percent_visible_response,222,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,1,90_percent_visible_response,121,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,2,90_percent_visible_response,103,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,3,90_percent_visible_response,101,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,4,90_percent_visible_response,118,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,5,90_percent_visible_response,120,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,6,90_percent_visible_response,109,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,7,90_percent_visible_response,100,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,drag_window,8,90_percent_visible_response,116,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,1,90_percent_visible_response,224,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,2,90_percent_visible_response,265,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,3,90_percent_visible_response,218,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,4,90_percent_visible_response,248,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,5,90_percent_visible_response,221,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,6,90_percent_visible_response,268,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,7,90_percent_visible_response,269,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,close_window,8,90_percent_visible_response,222,ms,
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,1,visible_update_rate,31.0,updates/s,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,1,visible_update_gap_p95,52,ms,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,1,visible_update_gap_max,69,ms,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,1,visible_updates,248,count,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,1,gaps_over_100_ms,0,count,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,2,visible_update_rate,29.9,updates/s,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,2,visible_update_gap_p95,53,ms,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,2,visible_update_gap_max,70,ms,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,2,visible_updates,239,count,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,2,gaps_over_100_ms,0,count,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,3,visible_update_rate,29.0,updates/s,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,3,visible_update_gap_p95,55,ms,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,3,visible_update_gap_max,83,ms,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,3,visible_updates,232,count,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,3,gaps_over_100_ms,0,count,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,4,visible_update_rate,30.6,updates/s,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,4,visible_update_gap_p95,53,ms,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,4,visible_update_gap_max,70,ms,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,4,visible_updates,245,count,8
+2026-12-03,Shankong,1.0.0-PreUltra,isolated_shankong,continuous_motion,4,gaps_over_100_ms,0,count,8
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,open_window,1,first_visible_response,115,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,open_window,2,first_visible_response,166,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,open_window,3,first_visible_response,170,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,open_window,4,first_visible_response,130,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,open_window,5,first_visible_response,176,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,drag_window,1,first_visible_response,126,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,drag_window,2,first_visible_response,151,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,drag_window,3,first_visible_response,119,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,drag_window,4,first_visible_response,114,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,drag_window,5,first_visible_response,101,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,close_window,1,first_visible_response,103,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,close_window,2,first_visible_response,86,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,close_window,3,first_visible_response,79,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,close_window,4,first_visible_response,116,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,close_window,5,first_visible_response,118,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,open_window,1,90_percent_visible_response,115,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,open_window,2,90_percent_visible_response,166,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,open_window,3,90_percent_visible_response,170,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,open_window,4,90_percent_visible_response,130,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,open_window,5,90_percent_visible_response,176,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,drag_window,1,90_percent_visible_response,126,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,drag_window,2,90_percent_visible_response,151,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,drag_window,3,90_percent_visible_response,119,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,drag_window,4,90_percent_visible_response,114,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,drag_window,5,90_percent_visible_response,101,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,close_window,1,90_percent_visible_response,103,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,close_window,2,90_percent_visible_response,86,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,close_window,3,90_percent_visible_response,79,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,close_window,4,90_percent_visible_response,116,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,close_window,5,90_percent_visible_response,118,ms,
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,continuous_motion,1,visible_update_rate,24.8,updates/s,8
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,continuous_motion,1,visible_update_gap_p95,70,ms,8
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,continuous_motion,1,visible_update_gap_max,79,ms,8
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,continuous_motion,1,visible_updates,198,count,8
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,continuous_motion,1,gaps_over_100_ms,0,count,8
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,continuous_motion,2,visible_update_rate,24.6,updates/s,8
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,continuous_motion,2,visible_update_gap_p95,72,ms,8
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,continuous_motion,2,visible_update_gap_max,90,ms,8
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,continuous_motion,2,visible_updates,197,count,8
+2026-12-03,UU Remote,4.48.4.6020,commercial_reference,continuous_motion,2,gaps_over_100_ms,0,count,8
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,open_window,1,first_visible_response,169,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,open_window,2,first_visible_response,125,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,open_window,3,first_visible_response,149,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,open_window,4,first_visible_response,154,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,open_window,5,first_visible_response,125,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,drag_window,1,first_visible_response,117,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,drag_window,2,first_visible_response,112,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,drag_window,3,first_visible_response,111,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,drag_window,4,first_visible_response,111,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,drag_window,5,first_visible_response,118,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,close_window,1,first_visible_response,89,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,close_window,2,first_visible_response,119,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,close_window,3,first_visible_response,76,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,close_window,4,first_visible_response,98,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,close_window,5,first_visible_response,101,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,open_window,1,90_percent_visible_response,169,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,open_window,2,90_percent_visible_response,125,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,open_window,3,90_percent_visible_response,149,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,open_window,4,90_percent_visible_response,154,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,open_window,5,90_percent_visible_response,125,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,drag_window,1,90_percent_visible_response,117,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,drag_window,2,90_percent_visible_response,112,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,drag_window,3,90_percent_visible_response,111,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,drag_window,4,90_percent_visible_response,111,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,drag_window,5,90_percent_visible_response,118,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,close_window,1,90_percent_visible_response,89,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,close_window,2,90_percent_visible_response,119,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,close_window,3,90_percent_visible_response,76,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,close_window,4,90_percent_visible_response,98,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,close_window,5,90_percent_visible_response,101,ms,
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,continuous_motion,1,visible_update_rate,24.0,updates/s,8
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,continuous_motion,1,visible_update_gap_p95,55,ms,8
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,continuous_motion,1,visible_update_gap_max,81,ms,8
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,continuous_motion,1,visible_updates,192,count,8
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,continuous_motion,1,gaps_over_100_ms,0,count,8
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,continuous_motion,2,visible_update_rate,23.5,updates/s,8
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,continuous_motion,2,visible_update_gap_p95,72,ms,8
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,continuous_motion,2,visible_update_gap_max,106,ms,8
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,continuous_motion,2,visible_updates,188,count,8
+2026-12-03,ToDesk,5.4.0.0,commercial_reference,continuous_motion,2,gaps_over_100_ms,2,count,8
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,open_window,1,first_visible_response,171,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,open_window,2,first_visible_response,137,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,open_window,3,first_visible_response,172,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,open_window,4,first_visible_response,137,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,open_window,5,first_visible_response,146,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,drag_window,1,first_visible_response,125,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,drag_window,2,first_visible_response,156,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,drag_window,3,first_visible_response,100,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,drag_window,4,first_visible_response,132,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,drag_window,5,first_visible_response,136,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,close_window,1,first_visible_response,105,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,close_window,2,first_visible_response,115,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,close_window,3,first_visible_response,117,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,close_window,4,first_visible_response,111,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,close_window,5,first_visible_response,101,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,open_window,1,90_percent_visible_response,171,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,open_window,2,90_percent_visible_response,137,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,open_window,3,90_percent_visible_response,172,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,open_window,4,90_percent_visible_response,137,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,open_window,5,90_percent_visible_response,146,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,drag_window,1,90_percent_visible_response,125,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,drag_window,2,90_percent_visible_response,156,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,drag_window,3,90_percent_visible_response,100,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,drag_window,4,90_percent_visible_response,132,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,drag_window,5,90_percent_visible_response,136,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,close_window,1,90_percent_visible_response,105,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,close_window,2,90_percent_visible_response,115,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,close_window,3,90_percent_visible_response,117,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,close_window,4,90_percent_visible_response,111,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,close_window,5,90_percent_visible_response,101,ms,
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,continuous_motion,1,visible_update_rate,14.4,updates/s,8
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,continuous_motion,1,visible_update_gap_p95,86,ms,8
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,continuous_motion,1,visible_update_gap_max,187,ms,8
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,continuous_motion,1,visible_updates,115,count,8
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,continuous_motion,1,gaps_over_100_ms,3,count,8
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,continuous_motion,2,visible_update_rate,13.8,updates/s,8
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,continuous_motion,2,visible_update_gap_p95,130,ms,8
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,continuous_motion,2,visible_update_gap_max,259,ms,8
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,continuous_motion,2,visible_updates,110,count,8
+2026-12-03,Oray Sunlogin,16.5.0+30560,commercial_reference,continuous_motion,2,gaps_over_100_ms,7,count,8
