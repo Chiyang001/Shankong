@@ -288,6 +288,10 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
             case "getNetworkProxy":
                 respond(id, getPreferences(MODE_PRIVATE).getString(PROXY_KEY, ""), null);
                 break;
+            case "lanPaths":
+                try { respond(id, directNetwork.lanPaths(message.optJSONArray("peers")), null); }
+                catch (JSONException | RuntimeException ignored) { respond(id, null, null); }
+                break;
             case "setNetworkProxy":
                 setNetworkProxy(id, message.optString("value"));
                 break;
@@ -712,6 +716,7 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
     @Override
     public void onPictureInPictureModeChanged(boolean inPicture, Configuration configuration) {
         super.onPictureInPictureModeChanged(inPicture, configuration);
+        syncViewerWifiLatency();
         JSONObject message = event("picture-in-picture");
         put(message, "active", inPicture);
         post(message);
@@ -791,6 +796,7 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
     private void setViewerMode(boolean viewing, boolean immersive) {
         boolean wasViewing = this.viewing;
         this.viewing = viewing;
+        syncViewerWifiLatency();
         applyAppearance();
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController controller = getWindow().getInsetsController();
@@ -870,7 +876,12 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        syncViewerWifiLatency();
         if (hasFocus) publishViewerClipboard();
+    }
+
+    private void syncViewerWifiLatency() {
+        if (directNetwork != null) directNetwork.setViewerWifiLatency(viewing && hasWindowFocus() && !isInPictureInPictureMode());
     }
 
     private void publishViewerClipboard() {

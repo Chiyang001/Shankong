@@ -14,6 +14,9 @@ const MAC_ADDRESS = /^(?:[\dA-F]{2}:){5}[\dA-F]{2}$/;
 const EMAIL = /^[a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const randomToken = () => randomBytes(32).toString('base64url');
 const tokenHash = token => createHash('sha256').update(token).digest('base64url');
+const normalizeEmail = email => typeof email === 'string' ? email.trim().toLowerCase() : '';
+const validEmail = email => email.length <= 254 && email.indexOf('@') <= 64 && EMAIL.test(email);
+const validPassword = password => typeof password === 'string' && password.length >= 8 && Buffer.byteLength(password, 'utf8') <= 256;
 
 export class AccountError extends Error {
   constructor(code, message) {
@@ -35,7 +38,7 @@ function makeSender(config) {
   if (!config) return null;
   const transport = createMailTransport(config);
   return (email, code, purpose) => {
-    const action = purpose === 'register' ? '注册' : '登录';
+    const action = purpose === 'reset' ? '重置密码' : '注册';
     return transport.sendMail({
       from: { name: '闪控', address: config.user },
       to: email,
@@ -123,9 +126,11 @@ export function createAccounts(config, sendCode = makeSender(config.smtp)) {
   const tagPhone = db.prepare("UPDATE devices SET phoneTag=? WHERE email=? AND id=? AND platform='android'");
   const getAccount = db.prepare('SELECT salt, password_hash FROM accounts WHERE email = ?');
   const insertAccount = db.prepare('INSERT INTO accounts VALUES (?, ?, ?)');
+  const updatePassword = db.prepare('UPDATE accounts SET salt = ?, password_hash = ? WHERE email = ? AND salt = ?');
   const getSession = db.prepare('SELECT email, expires FROM sessions WHERE hash = ? AND expires > ?');
   const insertSession = db.prepare('INSERT INTO sessions VALUES (?, ?, ?)');
   const deleteSession = db.prepare('DELETE FROM sessions WHERE hash = ?');
+  const deleteAccountSessions = db.prepare('DELETE FROM sessions WHERE email = ?');
   const expiredSessions = db.prepare('DELETE FROM sessions WHERE expires <= ?');
   const getDevices = db.prepare(`SELECT id, name, platform, publicKey, lastSeen, details FROM devices
     WHERE email = ? AND (platform = 'windows' OR ?) AND removed = 0 ORDER BY lastSeen DESC`);
@@ -160,15 +165,40 @@ export function createAccounts(config, sendCode = makeSender(config.smtp)) {
 
   function discard(id, entry) {
     challenges.delete(id);
-    if (byEmail.get(entry.email) === id) byEmail.delete(entry.email);
+    const key = `${entry.purpose}:${entry.email}`;
+    if (byEmail.get(key) === id) byEmail.delete(key);
+  }
+
+  function issueCode(email, purpose, details) {
+    limit(`send:${purpose}:email:${email}`, 1, MINUTE);
+    limit('send:global', 100, 60 * MINUTE);
+    const id = randomToken();
+    const code = String(randomInt(1_000_000)).padStart(6, '0');
+    const key = `${purpose}:${email}`;
+    const previousId = byEmail.get(key);
+    if (previousId) challenges.delete(previousId);
+    const entry = {
+      ...details, email, purpose, hash: codeHash(id, code), expires: Date.now() + CODE_LIFETIME, attempts: 0, sent: false
+    };
+    byEmail.set(key, id);
+    challenges.set(id, entry);
+    return { id, code, entry, response: { challengeId: id, expiresIn: CODE_LIFETIME / 1000 } };
+  }
+
+  async function deliverCode({ id, code, entry }) {
+    try {
+      await sendCode(entry.email, code, entry.purpose);
+      entry.sent = true;
+    } catch {
+      discard(id, entry);
+      throw new AccountError('MAIL_UNAVAILABLE', '验证码发送失败，请稍后重试。');
+    }
   }
 
   async function requestCode({ purpose, email, password }, ip, directLogin = false) {
     if (purpose === 'register' && !sendCode) throw new AccountError('MAIL_UNAVAILABLE', '邮箱验证暂不可用。');
-    email = typeof email === 'string' ? email.trim().toLowerCase() : '';
-    if (!['register', 'login'].includes(purpose) || email.length > 254 || email.indexOf('@') > 64 ||
-        !EMAIL.test(email) || typeof password !== 'string' || password.length < 8 ||
-        Buffer.byteLength(password, 'utf8') > 256) {
+    email = normalizeEmail(email);
+    if (!['register', 'login'].includes(purpose) || !validEmail(email) || !validPassword(password)) {
       throw new AccountError('INVALID_CREDENTIALS', '请输入有效的邮箱和至少 8 位的密码。');
     }
     limit(`request:ip:${ip}`, 12, 10 * MINUTE);
@@ -179,7 +209,7 @@ export function createAccounts(config, sendCode = makeSender(config.smtp)) {
     const passwordHash = await derive(password, salt, 64);
     if (purpose === 'login') {
       const expected = Buffer.from(existing?.password_hash ?? '0'.repeat(128), 'hex');
-      if (!timingSafeEqual(passwordHash, expected) || !existing) {
+      if (!timingSafeEqual(passwordHash, expected) || !existing || getAccount.get(email)?.salt !== salt) {
         throw new AccountError('INVALID_CREDENTIALS', '邮箱或密码不正确。');
       }
       if (!directLogin) throw new AccountError('UPDATE_REQUIRED', '请更新闪控后使用邮箱和密码登录。');
@@ -188,49 +218,50 @@ export function createAccounts(config, sendCode = makeSender(config.smtp)) {
       insertSession.run(tokenHash(token), email, expires);
       return { email, token, expires };
     }
-    if (purpose === 'register' && getAccount.get(email)) throw new AccountError('EMAIL_IN_USE', '此邮箱已注册，请登录。');
-    limit(`send:email:${email}`, 1, MINUTE);
-    limit('send:global', 100, 60 * MINUTE);
-    const id = randomToken();
-    const code = String(randomInt(1_000_000)).padStart(6, '0');
-    const previousId = byEmail.get(email);
-    if (previousId) challenges.delete(previousId);
-    const entry = {
-      email, purpose, salt, passwordHash: purpose === 'register' ? passwordHash.toString('hex') : null,
-      hash: codeHash(id, code), expires: Date.now() + CODE_LIFETIME, attempts: 0, sent: false
-    };
-    byEmail.set(email, id);
-    challenges.set(id, entry);
-    try {
-      await sendCode(email, code, purpose);
-      entry.sent = true;
-    } catch {
-      discard(id, entry);
-      throw new AccountError('MAIL_UNAVAILABLE', '验证码发送失败，请稍后重试。');
-    }
-    return { challengeId: id, expiresIn: CODE_LIFETIME / 1000 };
+    if (getAccount.get(email)) throw new AccountError('EMAIL_IN_USE', '此邮箱已注册，请登录。');
+    const challenge = issueCode(email, 'register', { salt, passwordHash: passwordHash.toString('hex') });
+    await deliverCode(challenge);
+    return challenge.response;
   }
 
-  function verify({ challengeId, code }, ip) {
+  function requestPasswordReset({ email }, ip) {
+    if (!sendCode) throw new AccountError('MAIL_UNAVAILABLE', '邮箱验证暂不可用。');
+    email = normalizeEmail(email);
+    if (!validEmail(email)) throw new AccountError('INVALID_EMAIL', '请输入有效的邮箱地址。');
+    limit(`reset:ip:${ip}`, 12, 10 * MINUTE);
+    limit(`reset:email:${email}`, 8, 10 * MINUTE);
+    const oldSalt = getAccount.get(email)?.salt;
+    const challenge = issueCode(email, 'reset', { oldSalt });
+    // A request returns the same result before SMTP work, whether or not the account exists.
+    if (oldSalt) setImmediate(() => {
+      void deliverCode(challenge).catch(() => console.error('密码重置验证码发送失败。'));
+    });
+    return challenge.response;
+  }
+
+  const invalidCode = () => new AccountError('INVALID_CODE', '验证码无效或已过期。');
+
+  function verifyCode({ challengeId, code }, ip, purpose) {
     limit(`verify:ip:${ip}`, 30, 10 * MINUTE);
-    const now = Date.now();
     const entry = typeof challengeId === 'string' && TOKEN.test(challengeId) ? challenges.get(challengeId) : null;
-    if (!entry || !entry.sent || entry.expires <= now || typeof code !== 'string' || !/^\d{6}$/.test(code)) {
-      throw new AccountError('INVALID_CODE', '验证码无效或已过期。');
-    }
+    if (!entry || entry.purpose !== purpose || !entry.sent || entry.expires <= Date.now() ||
+        typeof code !== 'string' || !/^\d{6}$/.test(code)) throw invalidCode();
     if (!timingSafeEqual(entry.hash, codeHash(challengeId, code))) {
       if (++entry.attempts >= 5) discard(challengeId, entry);
-      throw new AccountError('INVALID_CODE', '验证码无效或已过期。');
+      throw invalidCode();
     }
     discard(challengeId, entry);
+    return entry;
+  }
+
+  function verify(fields, ip) {
+    const entry = verifyCode(fields, ip, 'register');
     const token = randomToken();
-    const expires = now + SESSION_LIFETIME;
+    const expires = Date.now() + SESSION_LIFETIME;
     db.exec('BEGIN IMMEDIATE');
     try {
-      if (entry.purpose === 'register') {
-        if (getAccount.get(entry.email)) throw new AccountError('EMAIL_IN_USE', '此邮箱已注册，请登录。');
-        insertAccount.run(entry.email, entry.salt, entry.passwordHash);
-      }
+      if (getAccount.get(entry.email)) throw new AccountError('EMAIL_IN_USE', '此邮箱已注册，请登录。');
+      insertAccount.run(entry.email, entry.salt, entry.passwordHash);
       insertSession.run(tokenHash(token), entry.email, expires);
       db.exec('COMMIT');
     } catch (error) {
@@ -238,6 +269,25 @@ export function createAccounts(config, sendCode = makeSender(config.smtp)) {
       throw error;
     }
     return { email: entry.email, token, expires };
+  }
+
+  async function resetPassword(fields, ip) {
+    if (!validPassword(fields.password)) throw new AccountError('INVALID_PASSWORD', '新密码至少 8 个字符，且长度不能超过 256 字节。');
+    const entry = verifyCode(fields, ip, 'reset');
+    const salt = randomBytes(16).toString('hex');
+    const passwordHash = (await derive(fields.password, salt, 64)).toString('hex');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (!updatePassword.run(salt, passwordHash, entry.email, entry.oldSalt).changes) throw invalidCode();
+      deleteAccountSessions.run(entry.email);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    const id = byEmail.get(`reset:${entry.email}`);
+    if (id) discard(id, challenges.get(id));
+    return entry.email;
   }
 
   function authenticate(token) {
@@ -296,7 +346,7 @@ export function createAccounts(config, sendCode = makeSender(config.smtp)) {
   }
 
   return {
-    requestCode, verify, authenticate, registerDevice, renameDevice, sweep,
+    requestCode, verify, requestPasswordReset, resetPassword, authenticate, registerDevice, renameDevice, sweep,
     removeDevice: (email, id) => markDeviceRemoved.run(email, id).changes > 0,
     wasDeviceRemoved: (email, id) => getDevice.get(email, id)?.removed === 1,
     device: (email, id) => {

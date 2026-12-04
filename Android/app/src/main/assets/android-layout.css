@@ -340,6 +340,10 @@ dialog::backdrop { background: #16161668; }
 .dialog-close:active { background: var(--accent-wash); }
 dialog p { margin: 9px 0 13px; color: var(--muted); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
 .account-field { margin-top: 13px; }
+.account-password-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; gap: 8px; }
+.account-password-heading .field-title { margin: 0; }
+.account-forgot { min-height: 32px; padding: 0 2px; border: 0; border-radius: 4px; background: transparent; color: var(--accent); font-size: 13px; font-weight: 620; }
+.account-forgot:active { background: var(--accent-wash); }
 #account-code-fields:not([hidden]) { animation: content-in var(--reveal) both; }
 .account-code-row { display: flex; align-items: stretch; gap: 8px; }
 .account-code-row button { flex: none; }

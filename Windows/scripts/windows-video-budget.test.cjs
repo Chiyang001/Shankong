@@ -31,11 +31,11 @@ function createSession(quality = { resolution: 1080, framerate: 60, bitrate: 0 }
     },
   };
   const sample = ({ rtt = 0.12, delay = 0.008, bandwidth = 2400000, packets = 100, bitrate = 1600000,
-    frames = 0, encodeMs = 0 } = {}) => {
+    frames = 0, encodeMs = 0, sampleMs = 500 } = {}) => {
     packetsSent += packets;
     totalPacketSendDelay += packets * delay;
-    timestamp += 500;
-    bytesSent += bitrate / 16;
+    timestamp += sampleMs;
+    bytesSent += bitrate * sampleMs / 8000;
     framesEncoded += frames;
     totalEncodeTime += frames * encodeMs / 1000;
     report = new Map([
@@ -69,6 +69,47 @@ test('preserves an explicitly selected bitrate while a session is congested', as
   await sample({ delay: 0.08 });
   await sample({ delay: 0.10 });
   assert.deepEqual(applied, []);
+});
+
+test('backs off an accumulating scroll queue on the first fast sample while keeping the default 1080p', async () => {
+  const { session, phase, applied, sample } = createSession(globals.FlashSession.defaultVideoQuality);
+  session.control = session.desktopLatency = phase.desktopQuality = true;
+  session.native = { platform: 'windows' };
+  phase.videoBitrateCap = 5000000;
+  phase.videoFrameRate = 60;
+  const busy = { rtt: 0.004, bandwidth: 9500000, bitrate: 4000000, frames: 12, sampleMs: 200 };
+  await sample(busy);
+  await sample({ ...busy, delay: 0.016 });
+  assert.equal(applied.length, 0);
+  phase.scrollUntil = performance.now() + 750;
+  await sample({ ...busy, delay: 0.016 });
+  assert.equal(phase.videoBitrateCap, 3700000);
+  assert.equal(phase.videoResolution, 1080);
+  assert.ok(phase.videoFrameRate >= 30);
+  await sample({ ...busy, delay: 0.016 });
+  assert.equal(phase.videoBitrateCap, 3700000);
+});
+
+test('reports Windows playback pressure between inputs and still accepts the shorter scroll sample', () => {
+  const session = new globals.FlashSession({ role: 'controller' });
+  session.control = session.desktopLatency = true;
+  const messages = [];
+  const initial = { id: 'video', timestamp: 1000, jitterBufferEmittedCount: 20, jitterBufferDelay: 1,
+    framesDecoded: 20, totalDecodeTime: 0.1 };
+  const later = { ...initial, timestamp: 1210, jitterBufferEmittedCount: 24, jitterBufferDelay: 1.4,
+    framesDecoded: 24, totalDecodeTime: 0.12 };
+  const phase = session.phase = { connected: true, controlChannel: { readyState: 'open', bufferedAmount: 0,
+    send: packet => messages.push(JSON.parse(packet)) } };
+  session.reportVideoPlayback(phase, initial);
+  session.reportVideoPlayback(phase, later);
+  assert.equal(messages.length, 0);
+  session.reportVideoPlayback(phase, { ...later, timestamp: 1250 });
+  assert.deepEqual(messages, [{ type: 'video-playback', bufferMs: 100, decodeMs: 5 }]);
+  phase.viewerScrollUntil = performance.now() + 750;
+  session.reportVideoPlayback(phase, { ...later, timestamp: 1450, jitterBufferEmittedCount: 28, jitterBufferDelay: 1.8,
+    framesDecoded: 28, totalDecodeTime: 0.14 });
+  assert.deepEqual(messages.at(-1), { type: 'video-playback', bufferMs: 100, decodeMs: 5 });
+  assert.equal(messages.length, 2);
 });
 
 test('reserves cellular bandwidth and reduces resolution before reducing frame rate', async () => {
@@ -185,8 +226,8 @@ test('Android viewing a Windows desktop reports recent playback delay and skips 
   };
   viewer.reportVideoPlayback(phase, { id: 'video', timestamp: 1000, jitterBufferDelay: 1, jitterBufferEmittedCount: 20,
     totalDecodeTime: 0.1, framesDecoded: 20 });
-  viewer.reportVideoPlayback(phase, { id: 'video', timestamp: 2000, jitterBufferDelay: 3, jitterBufferEmittedCount: 40,
-    totalDecodeTime: 0.22, framesDecoded: 40 });
+  viewer.reportVideoPlayback(phase, { id: 'video', timestamp: 1250, jitterBufferDelay: 1.6, jitterBufferEmittedCount: 26,
+    totalDecodeTime: 0.136, framesDecoded: 26 });
   assert.deepEqual(messages, [{ type: 'video-playback', bufferMs: 100, decodeMs: 6 }]);
   viewer.clipboardViewOnly = true;
   viewer.reportVideoPlayback(phase, { id: 'video', timestamp: 3000, jitterBufferDelay: 5, jitterBufferEmittedCount: 60 });
@@ -308,6 +349,24 @@ test('desktop auto quality recovers after a low estimate on a still screen', asy
   assert.equal(phase.videoResolution, 1080);
 });
 
+test('short-RTT desktop motion probes 60 fps before the full-screen bitrate estimate permits it', async () => {
+  const { session, phase, sample } = createSession(globals.FlashSession.defaultVideoQuality);
+  session.native = { platform: 'windows' };
+  session.desktopLatency = session.control = phase.desktopQuality = phase.localNetwork = true;
+  phase.videoFrameRate = 30;
+  phase.videoBitrateCap = 2000000;
+  phase.captureBurstUntil = performance.now() + 280;
+  const motion = { rtt: 0.018, delay: 0.002, bandwidth: 2000000, bitrate: 1100000, frames: 8, encodeMs: 4, sampleMs: 250 };
+  await sample(motion);
+  await sample(motion);
+  assert.equal(phase.videoFrameRate, 30);
+  await sample(motion);
+  assert.equal(phase.videoFrameRate, 60);
+  await sample({ ...motion, delay: 0.04, bandwidth: 650000 });
+  assert.equal(phase.videoFrameRate, 30);
+  assert.equal(phase.videoResolution, 1080);
+});
+
 test('Windows auto FPS uses affordable motion frames and backs off again on encoder pressure', async () => {
   const { session, phase, sample } = createSession({ resolution: 1080, framerate: 0, bitrate: 2 });
   session.native = { platform: 'windows' };
@@ -316,13 +375,26 @@ test('Windows auto FPS uses affordable motion frames and backs off again on enco
   phase.videoFrameRate = 15;
   const lightMotion = { rtt: 0.02, delay: 0.004, bandwidth: 2800000, bitrate: 160000, frames: 8, encodeMs: 4 };
   await sample(lightMotion);
-  for (let i = 0; i < 5; i++) await sample(lightMotion);
+  await sample(lightMotion);
   assert.equal(phase.videoFrameRate, 15);
+  await sample(lightMotion);
+  assert.equal(phase.videoFrameRate, 30);
+  for (let i = 0; i < 5; i++) await sample(lightMotion);
+  assert.equal(phase.videoFrameRate, 30);
   await sample(lightMotion);
   assert.equal(phase.videoFrameRate, 60);
   assert.equal(phase.videoResolution, 1080);
   await sample({ ...lightMotion, encodeMs: 24 });
-  assert.ok(phase.videoFrameRate <= 30);
+  assert.equal(phase.videoFrameRate, 30);
+  const overloaded = { ...lightMotion, sampleMs: 250, frames: 5, encodeMs: 39 };
+  await sample(overloaded);
+  assert.equal(phase.videoFrameRate, 30);
+  await sample(lightMotion);
+  await sample(overloaded);
+  await sample(overloaded);
+  assert.equal(phase.videoFrameRate, 30);
+  await sample(overloaded);
+  assert.equal(phase.videoFrameRate, 15);
 });
 
 test('a cold Windows WAN encoder does not lock an idle desktop to 15 fps', async () => {
@@ -339,12 +411,18 @@ test('a cold Windows WAN encoder does not lock an idle desktop to 15 fps', async
   assert.equal(phase.videoBitrateCap, 1450000);
   assert.equal(phase.videoFrameRate ?? 60, 60);
 
-  await sample({ ...still, delay: 0.026, bandwidth: 760000, packets: 100, bitrate: 1250000, frames: 12 });
+  const queued = { ...still, delay: 0.026, bandwidth: 700000, packets: 100, bitrate: 1250000, frames: 6, sampleMs: 250 };
+  await sample(queued);
   assert.equal(phase.videoBitrateCap, 720000);
-  assert.equal(phase.videoFrameRate, 15);
+  assert.equal(phase.videoFrameRate, 30);
   assert.equal(phase.videoResolution, 1080);
 
-  for (let i = 0; i < 5; i++) await sample(still);
+  await sample(queued);
+  await sample(queued);
+  assert.equal(phase.videoFrameRate, 30);
+  await sample(queued);
+  assert.equal(phase.videoFrameRate, 15);
+  await sample(still);
   assert.equal(phase.videoFrameRate, 15);
   await sample(still);
   assert.equal(phase.videoBitrateCap, 720000);
@@ -378,11 +456,12 @@ test('sustained slow encoding on Windows WAN reduces auto FPS without cutting bi
   assert.equal(phase.videoResolution, 1080);
 });
 
-test('a drag packet arriving before button down is applied immediately after the button', () => {
+for (const mobile of [false, true]) test(`a ${mobile ? 'mobile' : 'desktop'} drag packet can overtake button down`, () => {
   const received = [];
   const host = new globals.FlashSession({ role: 'host', native: { capabilities: {}, input: input => received.push(input.action) } });
   host.control = true;
-  const phase = host.phase = { connected: true, desktopQuality: true, pointerBarrier: 0, pointerSeq: 0 };
+  host.mobileInput = mobile;
+  const phase = host.phase = { connected: true, desktopQuality: !mobile, mobileVideo: mobile, pointerBarrier: 0, pointerSeq: 0 };
   const point = { x: 0.5, y: 0.75 };
   host.receiveInputPacket(phase, JSON.stringify({ action: 'move', ...point, seq: 1, barrier: 1 }), true);
   assert.deepEqual(received, []);
@@ -530,7 +609,8 @@ test('desktop capture closes a rejected GPU frame before falling back to DXGI', 
   vm.runInNewContext(readFileSync(join(__dirname, '../client/session.js'), 'utf8'), scope);
   const native = {
     compatibilityPacing: true,
-    async gpuFrame(_source, _owner, _resolution, _rate, _unchanged, token) {
+    async gpuFrame(_source, _owner, resolution, _rate, _unchanged, token) {
+      assert.equal(resolution, 2160);
       stray = new scope.VideoFrame([99]);
       onMessage({ source: window, origin: window.origin, data: { type: 'flash-gpu-frame', token, frame: stray } });
       return null;
@@ -543,6 +623,7 @@ test('desktop capture closes a rejected GPU frame before falling back to DXGI', 
   };
   const session = new scope.FlashSession({ role: 'host', native });
   session.control = session.desktopLatency = session.separateCursor = true;
+  session.videoQuality = { resolution: 2160, framerate: 144, bitrate: 30 };
   const stream = await session.captureVideo('display:1');
   assert.deepEqual(submitted, [7]);
   assert.deepEqual(stopped, [['display:1', 1]]);

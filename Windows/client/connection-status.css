@@ -1,6 +1,7 @@
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   @supports (background-clip: text) or (-webkit-background-clip: text) {
-    .connection-status-text[data-connecting] {
+    .connection-status-text[data-connecting],
+    .stage-message:not([hidden]) {
       inline-size: fit-content;
       background-image: linear-gradient(105deg,
         var(--connection-shine-base, currentColor) 38%, var(--connection-shine, #fff) 50%, var(--connection-shine-base, currentColor) 62%);
@@ -11,9 +12,11 @@
       -webkit-text-fill-color: transparent;
       animation: connection-text-shine 1.65s linear infinite;
     }
+    .windows .stage-message {
+      --connection-shine: light-dark(#707070, #fff);
+    }
   }
 }
-
 @keyframes connection-text-shine {
   from { background-position: 100% 50%; }
   to { background-position: 0% 50%; }

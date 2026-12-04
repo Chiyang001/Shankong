@@ -113,6 +113,7 @@ struct Capture {
   bool observing = false;
   // Holding the frame keeps its capture-pool surface reserved through rendering.
   Com<IUnknown> activeFrame;
+  Com<ID3D11Texture2D> activeTexture;
   Com<ID3D11ShaderResourceView> activeView;
   Com<ID3D11Texture2D> desktop;
   Com<ID3D11ShaderResourceView> image;
@@ -133,6 +134,7 @@ struct Capture {
       using RemoveHandler = HRESULT (WINAPI*)(IUnknown*, INT64);
       winrtMethod<RemoveHandler>(pool.ptr, 9)(pool.ptr, arrivalToken);
     }
+    activeTexture.clear();
     activeView.clear();
     closeWinrt(activeFrame.ptr);
     activeFrame.clear();
@@ -158,7 +160,7 @@ struct Capture {
     return value.QuadPart;
   }
 
-  int open(RECT selected, UINT w, UINT h, DWORD pid) {
+  int open(RECT selected, UINT w, UINT h, DWORD pid, bool cursor) {
     bounds=selected; width=w; height=h;
     LARGE_INTEGER perf;
     QueryPerformanceFrequency(&perf);
@@ -225,10 +227,10 @@ struct Capture {
           FAILED(resource->CreateSharedHandle(nullptr,DXGI_SHARED_RESOURCE_READ|DXGI_SHARED_RESOURCE_WRITE,nullptr,&slot.local))) return 13;
       if (!DuplicateHandle(GetCurrentProcess(),slot.local,parent,&slot.remote,0,FALSE,DUPLICATE_SAME_ACCESS)) return 14;
     }
-    return startMonitor(monitor);
+    return startMonitor(monitor, cursor);
   }
 
-  int startMonitor(HMONITOR monitor) {
+  int startMonitor(HMONITOR monitor, bool cursor) {
     Com<IUnknown> factory, poolFactory, winrtDevice, sessionOptions;
     Com<IDXGIDevice> dxgiDevice;
     HRESULT hr = activationFactory(L"Windows.Graphics.Capture.GraphicsCaptureItem", captureItemInterop, factory.out());
@@ -262,7 +264,7 @@ struct Capture {
     hr = session->QueryInterface(captureSession2, reinterpret_cast<void**>(sessionOptions.out()));
     if (FAILED(hr)) { errorCode=hr; return 29; }
     using SetCursorCapture = HRESULT (WINAPI*)(IUnknown*, bool);
-    hr = winrtMethod<SetCursorCapture>(sessionOptions.ptr, 7)(sessionOptions.ptr, false);
+    hr = winrtMethod<SetCursorCapture>(sessionOptions.ptr, 7)(sessionOptions.ptr, cursor);
     if (FAILED(hr)) { errorCode=hr; return 30; }
     static constexpr GUID captureSession5{0x67c0ea62,0x1f85,0x5061,{0x92,0x5a,0x23,0x9b,0xe0,0xac,0x09,0xcb}};
     Com<IUnknown> timing;
@@ -345,15 +347,18 @@ struct Capture {
     source->GetDesc(&texture);
     if (texture.Width != (UINT)(bounds.right-bounds.left) ||
         texture.Height != (UINT)(bounds.bottom-bounds.top)) return -5;
+    const bool scaling = texture.Width != width || texture.Height != height;
     Com<ID3D11ShaderResourceView> view;
-    if (texture.BindFlags & D3D11_BIND_SHADER_RESOURCE)
+    if (scaling && (texture.BindFlags & D3D11_BIND_SHADER_RESOURCE))
       device->CreateShaderResourceView(source.ptr, nullptr, view.out());
+    activeTexture.clear();
     activeView.clear();
     closeWinrt(activeFrame.ptr);
     activeFrame.clear();
-    if (view) {
+    if (!scaling || view) {
       std::swap(activeFrame.ptr, newest.ptr);
-      std::swap(activeView.ptr, view.ptr);
+      if (scaling) std::swap(activeView.ptr, view.ptr);
+      else std::swap(activeTexture.ptr, source.ptr);
     } else {
       context->CopyResource(desktop.ptr, source.ptr);
     }
@@ -363,20 +368,24 @@ struct Capture {
 
   bool render(Slot& slot) {
     if (slot.mutex->AcquireSync(0,4)!=S_OK) return false;
-    D3D11_VIEWPORT viewport{0,0,(float)width,(float)height,0,1};
-    context->RSSetViewports(1,&viewport);
-    context->OMSetRenderTargets(1,&slot.target.ptr,nullptr);
-    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    context->VSSetShader(vertex.ptr,nullptr,0);
-    context->PSSetShader(pixel.ptr,nullptr,0);
-    ID3D11ShaderResourceView* view = activeView ? activeView.ptr : image.ptr;
-    context->PSSetShaderResources(0,1,&view);
-    context->PSSetSamplers(0,1,&sampler.ptr);
-    context->Draw(3,0);
-    view=nullptr;
-    context->PSSetShaderResources(0,1,&view);
-    ID3D11RenderTargetView* none=nullptr;
-    context->OMSetRenderTargets(1,&none,nullptr);
+    if (activeTexture) {
+      context->CopyResource(slot.texture.ptr, activeTexture.ptr);
+    } else {
+      D3D11_VIEWPORT viewport{0,0,(float)width,(float)height,0,1};
+      context->RSSetViewports(1,&viewport);
+      context->OMSetRenderTargets(1,&slot.target.ptr,nullptr);
+      context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+      context->VSSetShader(vertex.ptr,nullptr,0);
+      context->PSSetShader(pixel.ptr,nullptr,0);
+      ID3D11ShaderResourceView* view = activeView ? activeView.ptr : image.ptr;
+      context->PSSetShaderResources(0,1,&view);
+      context->PSSetSamplers(0,1,&sampler.ptr);
+      context->Draw(3,0);
+      view=nullptr;
+      context->PSSetShaderResources(0,1,&view);
+      ID3D11RenderTargetView* none=nullptr;
+      context->OMSetRenderTargets(1,&none,nullptr);
+    }
     context->Flush();
     return SUCCEEDED(slot.mutex->ReleaseSync(0));
   }
@@ -416,18 +425,18 @@ struct Capture {
 
 int main(int argc,char** argv) {
   // The parent provides the approved physical display bounds and the encoded size.
-  if(argc!=8) return 1;
+  if(argc!=8 && (argc!=9 || std::strcmp(argv[8],"1")!=0)) return 1;
   auto dpi = reinterpret_cast<BOOL (WINAPI*)(HANDLE)>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetProcessDpiAwarenessContext"));
   if (dpi) dpi(reinterpret_cast<HANDLE>(-4));
   const DWORD pid=std::strtoul(argv[1],nullptr,10);
   const LONG x=std::strtol(argv[2],nullptr,10), y=std::strtol(argv[3],nullptr,10);
   const LONG w=std::strtol(argv[4],nullptr,10), h=std::strtol(argv[5],nullptr,10);
   const LONG outW=std::strtol(argv[6],nullptr,10), outH=std::strtol(argv[7],nullptr,10);
-  if(!pid||w<2||h<2||outW<2||outH<2||outW>3840||outH>2160) return 1;
+  if(!pid||w<2||h<2||std::min(outW,outH)<2||std::min(outW,outH)>2160||std::max(outW,outH)>3840) return 1;
   Winrt winrt;
   if (FAILED(winrt.status)) return 20;
   Capture capture;
-  int error=capture.open(RECT{x,y,x+w,y+h},outW,outH,pid);
+  int error=capture.open(RECT{x,y,x+w,y+h},outW,outH,pid,argc==9);
   if(error){std::printf("error init %d 0x%08lx\n",error,capture.captureCode());std::fflush(stdout);return error;}
   return capture.run();
 }

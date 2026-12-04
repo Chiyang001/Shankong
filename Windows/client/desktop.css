@@ -691,9 +691,12 @@ body.windows {
 }
 .windows .desktop-auth-form #account-close:hover { background: var(--surface-hover); }
 .desktop-auth-form .account-field { margin-top: 11px; }
+.desktop-auth-form .account-password-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; gap: 8px; }
+.desktop-auth-form .account-password-heading .field-title { margin: 0; }
+.desktop-auth-form .account-forgot { min-height: 24px; padding-block: 0; font-size: 12px; }
 .windows .desktop-auth-form input:not([type=checkbox]) { height: 40px; }
 .desktop-auth-form .account-code-hint { margin-bottom: 7px; font-size: 12px; }
-.desktop-auth-form .field-error { margin: 10px 0 0; font-size: 12px; }
+.desktop-auth-form :is(.field-error, #account-form-status) { margin: 10px 0 0; font-size: 12px; }
 .desktop-auth-actions { display: grid; gap: 7px; margin-top: 19px; }
 .desktop-auth-actions #account-submit { min-height: 40px; }
 .desktop-auth-actions #account-mode { justify-self: center; }
@@ -1016,7 +1019,7 @@ button[aria-pressed="true"] .remote-toggle::after { transform: translateX(12px);
 .windows .remote:fullscreen > #remote-options .desktop-icon { display: block; width: 20px; height: 20px; }
 .windows .remote:fullscreen > #remote-options .remote-options-label { display: none; }
 .windows .remote:fullscreen > .remote-tools { right: auto; }
-.windows .remote .stage :is(#remote-video, #remote-canvas) { cursor: default; -webkit-user-drag: none; }
+.windows .remote .stage :is(#remote-video, #remote-canvas) { cursor: var(--remote-cursor, default); -webkit-user-drag: none; }
 
 .windows .remote :is(#fullscreen-button, #stop-remote, #permission-label) { display: none; }
 .windows #remote-menu-stop { color: light-dark(#ad2532, #ff7777); }

@@ -22,6 +22,7 @@ for (const name of ['FlashInput', 'FlashClipboard', 'FlashTerminal', 'FlashTermi
     '/platform:anycpu', '/optimize+', '/utf8output', '/warnaserror+',
     ...(name === 'FlashScreen' ? ['/unsafe'] : []),
     `/out:${join(outputDir, name + '.exe')}`, join(nativeDir, name + '.cs'),
+    ...(name === 'FlashInput' ? ['/reference:System.Drawing.dll', join(nativeDir, 'FlashCursor.cs')] : []),
     ...(name === 'FlashScreen' ? [join(nativeDir, 'FlashDxgi.cs')] : []),
     ...(name === 'FlashClipboard' ? ['/reference:Microsoft.CSharp.dll', ...[
       'FlashVirtualClipboard.cs', 'FlashCopyProgress.cs', 'FlashShellPaste.cs',

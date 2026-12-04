@@ -88,7 +88,12 @@ contextBridge.exposeInMainWorld('flashNative', {
     }
     return ipcRenderer.invoke('capture:prepare', allowControl === true, sameAccount === true);
   },
-  setShareState: (active, _control, localCursor) => ipcRenderer.invoke('capture:state', active === true, localCursor === true),
+  setShareState: (active, _control, cursorShapes) => ipcRenderer.invoke('capture:state', active === true, cursorShapes === true),
+  onHostCursorShape(callback) {
+    const listener = (_event, shape) => callback(shape);
+    ipcRenderer.on('capture:cursor-shape', listener);
+    return () => ipcRenderer.removeListener('capture:cursor-shape', listener);
+  },
   privacyState: () => ipcRenderer.invoke('capture:privacy-state'),
   supportsScreenAnnotation: () => ipcRenderer.invoke('capture:annotation-supported'),
   paintScreenAnnotation: (action, points) => ipcRenderer.send('capture:annotation', { action, points }),
@@ -98,8 +103,8 @@ contextBridge.exposeInMainWorld('flashNative', {
   getDisplayCount: () => ipcRenderer.invoke('capture:displays'),
   captureSourceSize: source => ipcRenderer.invoke('capture:source-size', source),
   compatibilityPacing: true,
-  gpuFrame: gpuCapture ? (source, owner, resolution, rate, allowUnchanged, token, timestamp) =>
-    ipcRenderer.invoke('capture:gpu-frame', source, owner, resolution, rate, allowUnchanged === true, token, timestamp) : undefined,
+  gpuFrame: gpuCapture ? (source, owner, resolution, rate, allowUnchanged, token, timestamp, cursor) =>
+    ipcRenderer.invoke('capture:gpu-frame', source, owner, resolution, rate, allowUnchanged === true, token, timestamp, cursor === true) : undefined,
   stopGpuCapture: (source, owner) => ipcRenderer.invoke('capture:gpu-stop', source, owner),
   compatibilityFrame: (source, resolution, cursor, raw, framerate, allowUnchanged) =>
     ipcRenderer.invoke('capture:compat-frame', source, resolution, cursor === true, raw === true, framerate, allowUnchanged === true),

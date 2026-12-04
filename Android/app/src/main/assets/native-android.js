@@ -213,6 +213,7 @@
       getVersion: () => request('getVersion'),
       getDefaultServer: () => request('getDefaultServer'),
       getDeviceDetails: () => request('getDeviceDetails'),
+      lanPaths: peers => request('lanPaths', { peers: Array.isArray(peers) ? peers.slice(0, 32) : [] }, 1200).catch(() => null),
       wakeDevice: mac => request('wakeDevice', { mac }),
       saveFile, beginReceive, writeReceive, finishReceive, abortReceive,
       setAppearance: mode => request('setAppearance', { mode }),

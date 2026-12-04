@@ -144,6 +144,56 @@ test('validates the STUN, SMTP and proxy configuration', () => {
   assert.throws(() => readConfig({ HOST: '0.0.0.0', TRUST_LOOPBACK_PROXY: '1' }), /HOST/);
 });
 
+test('resets a password by email, consumes the code and revokes existing logins', { timeout: 7000 }, async t => {
+  const mail = new Map();
+  const url = await start(t, {}, (email, code, purpose) => mail.set(`${purpose}:${email}`, code));
+  async function call(action, fields) {
+    const socket = await connect(url);
+    return ask(socket, { type: 'account', action, ...fields });
+  }
+  const email = 'reset-user@example.com';
+  const password = 'original password';
+  const newPassword = 'different password';
+  const { challengeId: registrationId } = await call('send-code', { purpose: 'register', email, password });
+  const registrationCode = mail.get(`register:${email}`);
+  assert.equal((await call('reset-password', { challengeId: registrationId, code: registrationCode, password: newPassword })).code, 'INVALID_CODE');
+  const { token } = await call('verify', { challengeId: registrationId, code: registrationCode });
+  assert.ok(token);
+  const key = createECDH('prime256v1');
+  key.generateKeys();
+  const device = { id: Buffer.alloc(16, 29).toString('base64url'), name: '测试电脑',
+    platform: 'windows', publicKey: key.getPublicKey().toString('base64url') };
+  assert.equal((await call('register-device', { token, ...device })).type, 'account-result');
+  const listening = await connect(url);
+  assert.equal((await ask(listening, { type: 'listen-device', token, deviceId: device.id })).type, 'device-listening');
+
+  const unknown = await call('request-password-reset', { email: 'unknown@example.com' });
+  const challenge = await call('request-password-reset', { email: ' RESET-USER@example.com ' });
+  assert.deepEqual(unknown, { ...challenge, challengeId: unknown.challengeId });
+  assert.match(unknown.challengeId, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(challenge.expiresIn, 600);
+  assert.equal(mail.has('reset:unknown@example.com'), false);
+  const code = mail.get(`reset:${email}`);
+  assert.match(code, /^\d{6}$/);
+  assert.equal((await call('request-password-reset', { email })).code, 'RATE_LIMIT');
+  const fields = { challengeId: challenge.challengeId, code, password: newPassword };
+  assert.equal((await call('verify', fields)).code, 'INVALID_CODE');
+  assert.equal((await call('reset-password', { ...fields, code: code === '000000' ? '000001' : '000000' })).code, 'INVALID_CODE');
+  assert.equal((await call('reset-password', { ...fields, password: 'short' })).code, 'INVALID_PASSWORD');
+  assert.ok((await call('login', { email, password })).token);
+
+  const disconnected = receive(listening);
+  const attempts = await Promise.all([call('reset-password', fields), call('reset-password', fields)]);
+  assert.deepEqual(attempts.filter(result => result.type === 'account-result'), [{ type: 'account-result' }]);
+  assert.equal(attempts.filter(result => result.code === 'INVALID_CODE').length, 1);
+  assert.equal((await disconnected).code, 'AUTH_REQUIRED');
+  assert.equal((await call('devices', { token })).code, 'AUTH_REQUIRED');
+  assert.equal((await call('login', { email, password })).code, 'INVALID_CREDENTIALS');
+  const login = await call('login', { email, password: newPassword });
+  assert.ok(login.token);
+  assert.equal((await call('devices', { token: login.token })).devices[0].id, device.id);
+});
+
 test('verifies account codes and isolates device discovery and signaling by account', { timeout: 7000 }, async t => {
   const codes = new Map();
   const url = await start(t, {}, (email, code) => codes.set(email, code));

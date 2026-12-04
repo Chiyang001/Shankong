@@ -44,6 +44,8 @@
   let pendingFrame = null;
   let directPicture = false;
   let rtpFrameReader;
+  let directPaintRequest;
+  let nextDirectFrame;
   let idleMinutes = 0;
   let idleTimer;
   let idleDeadline;
@@ -154,6 +156,7 @@
 
   function clearPicture() {
     stopRtpPaint();
+    stage.style.removeProperty('--remote-cursor');
     clearTimeout(firstFrameCheck);
     firstFrameCheck = null;
     frameVersion++;
@@ -194,7 +197,35 @@
     }
   }
 
+  function presentDirectFrame(frame) {
+    if (remote.hidden) return;
+    if (directPaintRequest !== undefined) {
+      nextDirectFrame?.close();
+      nextDirectFrame = frame.clone();
+      return;
+    }
+    // Paint the first update immediately. Subsequent decodes in the same refresh get one canvas update.
+    directPaintRequest = requestAnimationFrame(() => {
+      directPaintRequest = undefined;
+      const next = nextDirectFrame;
+      nextDirectFrame = undefined;
+      if (next) {
+        try { presentDirectFrame(next); }
+        finally { next.close(); }
+      }
+    });
+    paintDirectFrame(frame);
+  }
+
+  function clearDirectFrames() {
+    if (directPaintRequest !== undefined) cancelAnimationFrame(directPaintRequest);
+    directPaintRequest = undefined;
+    nextDirectFrame?.close();
+    nextDirectFrame = undefined;
+  }
+
   function stopRtpPaint() {
+    clearDirectFrames();
     const reader = rtpFrameReader;
     rtpFrameReader = undefined;
     if (reader) void reader.cancel().catch(() => {});
@@ -214,7 +245,7 @@
         if (done) break;
         try {
           if (reader !== rtpFrameReader || active !== session || session.phase !== phase) break;
-          if (phase.connected) paintDirectFrame(frame);
+          if (phase.connected) presentDirectFrame(frame);
         } finally { frame.close(); }
       }
     } catch { /* A native video element can present tracks the processor cannot read. */ }
@@ -222,6 +253,7 @@
       reader?.releaseLock();
       if (reader && rtpFrameReader === reader) {
         rtpFrameReader = undefined;
+        clearDirectFrames();
         directPicture = false;
         canvas.hidden = true;
         revealVideo();
@@ -317,10 +349,15 @@
       case 'capture-state':
         stage.classList.toggle('captured-cursor', !!session.cursorInVideo);
         break;
+      case 'cursor-shape':
+        if (!viewOnly) stage.style.setProperty('--remote-cursor', data);
+        break;
       case 'route':
       case 'interrupted': {
         clearTimeout(session.toolTimer);
         releaseInputs();
+        clearDirectFrames();
+        stage.style.removeProperty('--remote-cursor');
         desktop?.clearAnnotation();
         desktop?.virtualDesktopChanged({});
         desktop?.syncScreenModes();
@@ -381,7 +418,7 @@
         video.play().catch(() => {});
         break;
       case 'native-frame':
-        paintDirectFrame(data);
+        presentDirectFrame(data);
         break;
       case 'privacy-state':
         desktop?.syncPrivacy();
@@ -575,6 +612,7 @@
     if (enabled !== viewOnly) desktop?.clearAnnotation();
     setSecondary(false);
     viewOnly = enabled;
+    if (enabled) stage.style.removeProperty('--remote-cursor');
     if (active?.role === 'controller')
       native.setViewerClipboard?.(!enabled && active.control && active.phase?.connected, active.clipboardTextSync);
     syncViewerKeys();

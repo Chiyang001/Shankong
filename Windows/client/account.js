@@ -108,6 +108,9 @@
     const list = $('account-devices');
     const email = $('account-email');
     const password = $('account-password');
+    const confirmation = $('account-password-confirm');
+    const forgot = $('account-forgot');
+    const formStatus = $('account-form-status');
     const code = $('account-code');
     let endpoint;
     let login;
@@ -164,19 +167,34 @@
 
     function updateForm() {
       const registering = action === 'register';
-      $('account-dialog-title').textContent = registering ? '注册闪控账号' : '登录闪控';
-      password.autocomplete = registering ? 'new-password' : 'current-password';
-      email.readOnly = password.readOnly = !!challenge || formBusy;
-      $('account-mode').textContent = registering ? '已有账号，去登录' : '注册账号';
-      $('account-submit').textContent = registering ? (challenge ? '确认注册' : '发送验证码') : '登录';
+      const resetting = action === 'reset';
+      const choosingPassword = resetting && !!challenge;
+      $('account-dialog-title').textContent = resetting ? '重置密码' : registering ? '注册闪控账号' : '登录闪控';
+      $('account-password-label').textContent = resetting ? '新密码' : '密码';
+      $('account-password-field').hidden = resetting && !challenge;
+      $('account-password-confirm-field').hidden = !choosingPassword;
+      password.autocomplete = action === 'login' ? 'current-password' : 'new-password';
+      password.disabled = resetting && !challenge;
+      password.required = !password.disabled;
+      password.readOnly = formBusy || registering && !!challenge;
+      confirmation.required = choosingPassword;
+      confirmation.disabled = !choosingPassword;
+      confirmation.readOnly = formBusy;
+      email.readOnly = !!challenge || formBusy;
+      $('account-mode').textContent = resetting ? '返回登录' : registering ? '已有账号，去登录' : '注册账号';
+      $('account-submit').textContent = action === 'login' ? '登录' : !challenge ? '发送验证码' : resetting ? '重置密码' : '确认注册';
       $('account-code-fields').hidden = !challenge;
       code.required = !!challenge;
       code.disabled = !challenge || formBusy;
-      $('account-code-hint').textContent = challenge ? `验证码已发送到 ${email.value.trim()}，10 分钟内有效。` : '';
+      $('account-code-hint').textContent = !challenge ? '' : resetting
+        ? '如果此邮箱已注册，你将收到验证码，10 分钟内有效。请同时检查垃圾邮件。'
+        : `验证码已发送到 ${email.value.trim()}，10 分钟内有效。`;
       const wait = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
       $('account-resend').textContent = wait ? `${wait} 秒后重发` : '重新发送';
       $('account-resend').disabled = formBusy || wait > 0;
       $('account-mode').disabled = $('account-submit').disabled = formBusy;
+      forgot.hidden = action !== 'login';
+      forgot.disabled = formBusy;
     }
 
     function render() {
@@ -497,24 +515,43 @@
       formVersion++;
       challenge = null;
       resendAt = 0;
-      password.value = code.value = '';
+      password.value = confirmation.value = code.value = '';
       formBusy = false;
       showFormError();
+      formStatus.textContent = '';
+      formStatus.hidden = true;
       updateForm();
     }
 
     async function submit(resend = false) {
       if (formBusy || (!resend && !form.reportValidity()) || (resend && Date.now() < resendAt)) return;
+      if (!resend && action === 'reset' && challenge && password.value !== confirmation.value) {
+        showFormError('两次输入的新密码不一致。');
+        confirmation.focus();
+        return;
+      }
       const version = formVersion;
       formBusy = true;
       showFormError();
+      formStatus.hidden = true;
       updateForm();
       try {
-        if (action === 'register' && (!challenge || resend)) {
-          const result = await call('send-code', { purpose: action, email: email.value.trim(), password: password.value });
+        if (action !== 'login' && (!challenge || resend)) {
+          const result = action === 'reset'
+            ? await call('request-password-reset', { email: email.value.trim() })
+            : await call('send-code', { purpose: 'register', email: email.value.trim(), password: password.value });
           if (version !== formVersion) return;
           challenge = result.challengeId;
+          code.value = '';
           resendAt = Date.now() + 60_000;
+        } else if (action === 'reset') {
+          await call('reset-password', { challengeId: challenge, code: code.value.trim(), password: password.value });
+          if (version !== formVersion) return;
+          action = 'login';
+          resetForm();
+          formStatus.hidden = false;
+          formStatus.textContent = '密码已重置，请使用新密码登录。';
+          password.focus();
         } else {
           const result = action === 'login'
             ? await call('login', { email: email.value.trim(), password: password.value })
@@ -553,6 +590,11 @@
     dialog.addEventListener('close', resetForm);
     $('account-mode').addEventListener('click', () => {
       action = action === 'login' ? 'register' : 'login';
+      resetForm();
+      email.focus();
+    });
+    forgot.addEventListener('click', () => {
+      action = 'reset';
       resetForm();
       email.focus();
     });

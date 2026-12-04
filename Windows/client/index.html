@@ -474,10 +474,6 @@
           <label class="field-title" for="account-email">邮箱</label>
           <input id="account-email" type="email" autocomplete="email" autocapitalize="none" maxlength="254" required>
         </div>
-        <div class="account-field">
-          <label class="field-title" for="account-password">密码</label>
-          <input id="account-password" type="password" autocomplete="current-password" placeholder="至少 8 个字符" minlength="8" maxlength="128" required>
-        </div>
         <div class="account-field" id="account-code-fields" hidden>
           <p class="account-code-hint" id="account-code-hint"></p>
           <label class="field-title" for="account-code">邮箱验证码</label>
@@ -486,7 +482,19 @@
             <button class="button quiet compact" id="account-resend" type="button">重新发送</button>
           </div>
         </div>
+        <div class="account-field" id="account-password-field">
+          <div class="account-password-heading">
+            <label class="field-title" id="account-password-label" for="account-password">密码</label>
+            <button class="desktop-text-button account-forgot" id="account-forgot" type="button">忘记密码</button>
+          </div>
+          <input id="account-password" type="password" autocomplete="current-password" placeholder="至少 8 个字符" minlength="8" maxlength="128" required>
+        </div>
+        <div class="account-field" id="account-password-confirm-field" hidden>
+          <label class="field-title" for="account-password-confirm">确认新密码</label>
+          <input id="account-password-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" disabled>
+        </div>
         <p class="field-error" id="account-form-error" role="alert" hidden></p>
+        <p id="account-form-status" role="status" hidden></p>
         <div class="desktop-auth-actions">
           <button class="button primary" id="account-submit" type="submit">发送验证码</button>
           <button class="desktop-text-button" id="account-mode" type="button">注册账号</button>

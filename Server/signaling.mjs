@@ -202,6 +202,18 @@ export function createSignaling(config, sendCode) {
     if (message.action === 'login') return accounts.requestCode({ ...message, purpose: 'login' }, state.ip, true);
     if (message.action === 'send-code') return accounts.requestCode(message, state.ip);
     if (message.action === 'verify') return accounts.verify(message, state.ip);
+    if (message.action === 'request-password-reset') return accounts.requestPasswordReset(message, state.ip);
+    if (message.action === 'reset-password') {
+      const email = await accounts.resetPassword(message, state.ip);
+      const reason = { code: 'AUTH_REQUIRED', message: '密码已重置，请重新登录。' };
+      for (const invitation of invitations.values()) {
+        if (invitation.presence?.auth.email === email) endInvitation(invitation, null, reason);
+      }
+      for (const [socket, connection] of connections) {
+        if (connection.auth?.email === email && socket.readyState === WebSocket.OPEN) fail(socket, reason.code, reason.message);
+      }
+      return {};
+    }
     const { email, hash } = accounts.authenticate(message.token);
     switch (message.action) {
       case 'register-device':

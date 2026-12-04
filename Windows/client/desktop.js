@@ -567,11 +567,13 @@
     function capturePreview() {
       if (!previewScope || previewScope !== libraryKey || Date.now() - lastCapture < 30000) return;
       const current = session;
+      if (performance.now() < current.phase?.viewerScrollUntil) return;
       const scope = previewScope;
       const key = scope + '/preview/' + current.pairing.deviceId;
       lastCapture = Date.now();
       requestIdleCallback(() => {
         if (session !== current || scope !== libraryKey) return;
+        if (performance.now() < current.phase?.viewerScrollUntil) { lastCapture = 0; return; }
         const frame = !video.hidden && video.readyState >= 2 ? video : $('remote-canvas');
         const width = frame.videoWidth || frame.width;
         const height = frame.videoHeight || frame.height;
@@ -1033,7 +1035,7 @@
         const selectedPair = rows.find(row => row.type === 'transport' && row.selectedCandidatePairId);
         const pair = selectedPair && report.get(selectedPair.selectedCandidatePairId);
         const inbound = rows.find(row => row.type === 'inbound-rtp' && row.kind === 'video');
-        current.reportVideoPlayback(phase, inbound);
+        if (!phase.playbackTimer) current.reportVideoPlayback(phase, inbound);
         if (phase.connected) {
           const label = current.routeLabel(phase, report, pair);
           const route = $('route-label');

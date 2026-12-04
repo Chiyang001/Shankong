@@ -22,8 +22,9 @@ const { lanPaths } = require('./windows-lan-route.cjs');
 const { remoteDesktopOffer, resolveRemoteDesktop, openRemoteDesktop } = require('./windows-remote-desktop.cjs');
 // ICE addresses are exchanged inside the authenticated, encrypted session.
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
-// FlashRemote presents interactive video. Ask the bundled WebRTC receiver to favor fresh frames.
-app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:120/');
+// Keep the receiver hint and advertise the tighter video deadline to remote receivers.
+app.commandLine.appendSwitch('force-fieldtrials',
+  'WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:120/WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:60/');
 // Screen sharing and device presence run in this renderer even with the host minimized.
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
@@ -294,6 +295,8 @@ function openScreenReader(bounds) {
   const dir = app.isPackaged ? process.resourcesPath : join(__dirname, 'native', 'bin');
   return createScreenReader(join(dir, 'FlashScreen.exe'), bounds);
 }
+
+const captureWidths = new Map([[480, 854], [720, 1280], [1080, 1920], [1440, 2560], [2160, 3840]]);
 
 function screenCaptureBounds(display, maxWidth, maxHeight) {
   const rect = screen.dipToScreenRect(null, display.bounds);
@@ -588,8 +591,10 @@ function stopViewerKeys() {
 }
 
 let clipboardRevision = 0;
-function startNativeInput() {
-  const helper = spawn(inputHelperPath(), [windowHandle()], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+function startNativeInput(cursorShapes) {
+  const args = [windowHandle()];
+  if (cursorShapes) args.push('--cursor-shapes');
+  const helper = spawn(inputHelperPath(), args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
   inputProcess = helper;
 
   return new Promise((resolve, reject) => {
@@ -608,6 +613,10 @@ function startNativeInput() {
     lines.on('line', line => {
       if (inputProcess !== helper || !approved) return;
       if (line === 'clipboard') { clipboardRevision++; return; }
+      if (cursorShapes && inputActive && line.startsWith('cursor ') && line.length <= 44000) {
+        if (window && !window.isDestroyed()) window.webContents.send('capture:cursor-shape', line.slice(7));
+        return;
+      }
       const desktop = /^desktops (\d+) ([01]) (\d+) (-?\d+) ([A-F0-9]{64}|-)$/.exec(line);
       if (desktop) {
         const [, id, success, count, index, revision] = desktop;
@@ -1044,8 +1053,9 @@ function registerBridge() {
     const { width, height } = screen.dipToScreenRect(null, display.bounds);
     return { width, height };
   });
-  ipcMain.handle('capture:gpu-frame', (event, source, owner, resolution, framerate, allowUnchanged, token, timestamp) => {
-    if (!gpuCapture || !ownsEvent(event) || ![720, 1080].includes(resolution) ||
+  ipcMain.handle('capture:gpu-frame', (event, source, owner, resolution, framerate, allowUnchanged, token, timestamp, cursor) => {
+    const width = captureWidths.get(resolution);
+    if (!gpuCapture || !ownsEvent(event) || !width ||
         ![15, 30, 60, 90, 120, 144].includes(framerate) || !Number.isSafeInteger(owner) || owner < 1 ||
         !Number.isSafeInteger(token) || token < 1 || !Number.isSafeInteger(timestamp) || timestamp < 0) return null;
     const id = captureDisplayId(source);
@@ -1054,7 +1064,8 @@ function registerBridge() {
     if (!display) return null;
     const authorized = () => generation === epoch && ownsEvent(event) && captureDisplayId(source) === id &&
       powerMonitor.getSystemIdleState(1) !== 'locked';
-    const bounds = screenCaptureBounds(display, resolution === 1080 ? 1920 : 1280, resolution);
+    const bounds = screenCaptureBounds(display, width, resolution);
+    if (cursor === true) bounds.push(1);
     const displayRate = Math.round(display.displayFrequency);
     const rate = displayRate >= 15 && displayRate <= 360 ? Math.min(framerate, displayRate) : framerate;
     return gpuCapture.read({ source, owner, bounds, rate, allowUnchanged: allowUnchanged === true,
@@ -1064,13 +1075,13 @@ function registerBridge() {
     if (ownsEvent(event) && Number.isSafeInteger(owner) && owner > 0) gpuCapture?.close(source, owner);
   });
   ipcMain.handle('capture:compat-frame', async (event, sourceId, resolution = 1080, cursor = false, raw = false, framerate = 1, allowUnchanged = false) => {
-    const sizes = { 480: 854, 720: 1280, 1080: 1920, 1440: 2560, 2160: 3840 };
-    if (!ownsEvent(event) || !Number.isInteger(resolution) || !sizes[resolution] ||
+    const widthLimit = captureWidths.get(resolution);
+    if (!ownsEvent(event) || !widthLimit ||
         ![1, 15, 30, 60, 90, 120, 144].includes(framerate)) return null;
     const id = captureDisplayId(sourceId);
     const display = screen.getAllDisplays().find(item => item.id === id);
     if (!display || powerMonitor.getSystemIdleState(1) === 'locked') return null;
-    const bounds = screenCaptureBounds(display, sizes[resolution], resolution);
+    const bounds = screenCaptureBounds(display, widthLimit, resolution);
     if (cursor === true) bounds.push('cursor');
     if (raw === true && resolution <= 1080) bounds.push('raw');
     const key = bounds.join(',');
@@ -1239,7 +1250,7 @@ function registerBridge() {
     capturedSource = change.source;
   });
 
-  ipcMain.handle('capture:state', async (event, active, localCursor) => {
+  ipcMain.handle('capture:state', async (event, active, cursorShapes) => {
     if (!ownsEvent(event)) throw new Error('无效的共享请求。');
     if (active !== true) {
       stopCapture();
@@ -1256,7 +1267,7 @@ function registerBridge() {
     setCapturedDisplay(grant.displayId);
     updateTray();
     window.setTitle('闪控 · 正在共享屏幕');
-    if (grant.control) await startNativeInput();
+    if (grant.control) await startNativeInput(cursorShapes === true);
   });
 
   ipcMain.handle('capture:stop', (event) => {

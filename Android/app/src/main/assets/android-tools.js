@@ -47,7 +47,7 @@
       const elapsed = Math.floor((Date.now() - connectedAt) / 1000);
       const duration = [Math.floor(elapsed / 3600), Math.floor(elapsed / 60) % 60, elapsed % 60];
       const rtt = pair?.currentRoundTripTime;
-      const path = { native: '原生', compatibility: '兼容', dxgi: 'DXGI' }[session.capturePath];
+      const path = { native: '原生', compatibility: '兼容', dxgi: 'DXGI', gpu: 'WGC GPU' }[session.capturePath];
       const lines = [route + ' · ' + duration.slice(duration[0] ? 0 : 1).map(n => String(n).padStart(2, '0')).join(':'),
         '屏幕采集 ' + (path || '—'), '往返延迟 ' + (Number.isFinite(rtt) ? Math.round(rtt * 1000) + ' ms' : '—'),
         '画面尺寸 ' + (size[0] ? size.join(' × ') : '—')];

@@ -119,7 +119,7 @@ internal static class FlashInput
         if (args.Length == 2 && args[0] == "--viewer-keys") return ViewerSystemKeys.Run(args[1]);
         if (args.Length == 1 && args[0] == "--lock") return LockWorkStation() ? 0 : 1;
         long handle;
-        if (args.Length == 1 && long.TryParse(args[0], out handle)) sharingWindow = new IntPtr(handle);
+        if (args.Length > 0 && long.TryParse(args[0], out handle)) sharingWindow = new IntPtr(handle);
         // This child receives commands only from the parent pipe. EOF also releases held inputs.
         if (!Console.IsInputRedirected || !Console.IsOutputRedirected) return 1;
         if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware();
@@ -134,6 +134,7 @@ internal static class FlashInput
             }
         }, null, 100, 100))
         using (var touchTimer = new Timer(RefreshTouches, null, 70, 70))
+        using (var cursor = args.Length == 2 && args[1] == "--cursor-shapes" ? new FlashCursor() : null)
         {
             try
             {
