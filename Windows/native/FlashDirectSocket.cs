@@ -16,7 +16,9 @@ internal static class FlashDirectSocket
     private const ushort DnsTypeA = 1;
     private const ushort DnsTypeAAAA = 28;
     private const ulong DnsQueryWireOnly = 0x100;
+#if !WIN7
     private static readonly int DnsRecordHeaderSize = Marshal.SizeOf(typeof(DnsRecordHeader));
+#endif
 
     public static int Main(string[] args)
     {
@@ -128,6 +130,14 @@ internal static class FlashDirectSocket
             yield break;
         }
 
+#if WIN7
+        // DnsQueryEx was introduced in Windows 8.
+        IPAddress[] addresses;
+        try { addresses = Dns.GetHostAddresses(host); }
+        catch (SocketException) { yield break; }
+        foreach (var item in addresses)
+            if (item.AddressFamily == family) yield return item;
+#else
         ushort type = family == AddressFamily.InterNetwork ? DnsTypeA : DnsTypeAAAA;
         var request = new DnsQueryRequest { Version = 1, Name = host, Type = type, Options = DnsQueryWireOnly, InterfaceIndex = (uint)interfaceIndex };
         var result = new DnsQueryResult { Version = 1 };
@@ -148,6 +158,7 @@ internal static class FlashDirectSocket
             }
         }
         finally { if (result.Records != IntPtr.Zero) DnsRecordListFree(result.Records, 1); }
+#endif
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

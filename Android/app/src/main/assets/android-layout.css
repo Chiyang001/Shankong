@@ -2,34 +2,34 @@
   color-scheme: light;
   -webkit-tap-highlight-color: transparent;
   font-family: Roboto, "Noto Sans SC", system-ui, sans-serif;
-  --canvas: #f7f7f7;
+  --canvas: #f3f6fc;
   --surface: #ffffff;
-  --surface-muted: #ededed;
-  --surface-nav: #f1f1f1;
-  --ink: #171717;
-  --muted: #565656;
-  --line: #dedede;
-  --outline: #777777;
-  --action: #202020;
+  --surface-muted: #eef3fb;
+  --surface-nav: #ffffff;
+  --ink: #15243c;
+  --muted: #566981;
+  --line: #dfe6f0;
+  --outline: #a6bad2;
+  --action: #0065cf;
   --action-ink: #ffffff;
-  --accent: #272727;
-  --accent-wash: #dedede;
+  --accent: #0065cf;
+  --accent-wash: #e4f1ff;
   --symbol-ink: var(--ink);
   --symbol-surface: var(--surface-muted);
   --symbol-border: var(--line);
-  --success: #252525;
-  --online: #16643e;
+  --success: #078157;
+  --online: #078157;
   --online-surface: #edf7ef;
   --online-hover: #ddf1e2;
   --online-symbol: #d4ebdb;
   --offline-surface: #efefef;
-  --warning: #545454;
-  --danger: #242424;
+  --warning: #975a09;
+  --danger: #bd3639;
   --device-delete: #b42318;
-  --danger-wash: #ededed;
-  --focus: #3c3c3c;
-  --radius: 26px;
-  --radius-sheet: 30px;
+  --danger-wash: #fff0ef;
+  --focus: #0065cf;
+  --radius: 19px;
+  --radius-sheet: 24px;
   --radius-pill: 999px;
   --ease-out: cubic-bezier(.2, .7, .2, 1);
   --feedback: 140ms var(--ease-out);
@@ -40,32 +40,32 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #131313;
-  --surface: #1d1d1d;
-  --surface-muted: #292929;
-  --surface-nav: #202020;
-  --ink: #f3f3f3;
-  --muted: #bfbfbf;
-  --line: #3e3e3e;
-  --outline: #8b8b8b;
-  --action: #ededed;
-  --action-ink: #1c1c1c;
-  --accent: #eeeeee;
-  --accent-wash: #373737;
+  --canvas: #121a28;
+  --surface: #1e293b;
+  --surface-muted: #29384d;
+  --surface-nav: #1c283b;
+  --ink: #eff5ff;
+  --muted: #afc1dc;
+  --line: #34465e;
+  --outline: #586d88;
+  --action: #89caff;
+  --action-ink: #06244b;
+  --accent: #89caff;
+  --accent-wash: #173a60;
   --symbol-ink: var(--ink);
   --symbol-surface: var(--surface-muted);
   --symbol-border: var(--line);
-  --success: #e2e2e2;
-  --online: #9ad8ae;
+  --success: #70e5b2;
+  --online: #70e5b2;
   --online-surface: #192d23;
   --online-hover: #223b2d;
   --online-symbol: #28503a;
   --offline-surface: #272727;
-  --warning: #c4c4c4;
-  --danger: #eeeeee;
+  --warning: #ffd18a;
+  --danger: #ff9d9d;
   --device-delete: #ff8a80;
-  --danger-wash: #343434;
-  --focus: #ededed;
+  --danger-wash: #42292d;
+  --focus: #89caff;
 }
 
 * { box-sizing: border-box; }
@@ -203,23 +203,9 @@ body.viewing .topbar { display: none; }
 .android-device-group + .android-device-group { margin-top: 18px; }
 .android-device-group h2, .android-setting-section h2 { margin: 0 0 8px 5px; font-size: 13px; font-weight: 650; color: var(--muted); }
 .android-device-list, .android-setting-group { overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
-.android-device-card {
-  display: grid; grid-template-columns: 40px minmax(0, 1fr) auto 16px; align-items: center;
-  gap: 10px; width: 100%; min-height: 72px; padding: 10px 15px; text-align: left; border: 0; background: transparent;
-}
-.android-device-card + .android-device-card { border-top: 1px solid var(--line); }
-.android-device-card, .android-setting-row { transition: background-color var(--feedback); }
-.android-device-card > .icon-chevron, .android-setting-row > .icon-chevron { transition: transform var(--feedback); }
-.android-device-card:active, .android-setting-row:active { background: var(--surface-muted); }
-.android-device-card[data-online="true"] { background: var(--online-surface); }
-.android-device-card[data-online="true"]:active { background: var(--online-hover); }
-.android-device-card[data-online="true"] .device-symbol { background: var(--online-symbol); color: var(--online); }
-.android-device-card[data-online="false"] { background: var(--offline-surface); }
-.android-device-card[data-online="false"]:active { background: var(--accent-wash); }
-.android-device-card[data-online="false"] .android-device-copy strong { color: var(--muted); }
-.android-device-card:active > .icon-chevron, .android-setting-row:active > .icon-chevron { transform: translateX(2px); }
-.android-device-card:focus-visible, .android-setting-row:focus-visible { outline-offset: -3px; }
-.android-device-card[data-online="false"] .device-symbol { background: var(--surface-muted); color: var(--muted); }
+.android-setting-row { transition: background-color var(--feedback); }
+.android-setting-row:active { background: var(--surface-muted); }
+.android-setting-row:focus-visible { outline-offset: -3px; }
 .android-device-copy { display: grid; gap: 3px; min-width: 0; }
 .android-device-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 650; }
 .android-device-copy small { color: var(--muted); font-size: 12px; }
@@ -377,17 +363,7 @@ dialog p { margin: 9px 0 13px; color: var(--muted); font-size: 14px; line-height
   position: relative; display: flex; flex-direction: column; height: 100vh; height: 100dvh;
   min-height: 0; overflow: hidden; background: var(--viewer); color: var(--viewer-ink);
 }
-:root[data-theme="dark"] .remote {
-  --viewer: #171717;
-  --viewer-surface: #212121;
-  --viewer-control: #2c2c2c;
-  --viewer-line: #484848;
-  --viewer-muted: #cbcbcb;
-  --viewer-selected: #3d3d3d;
-  --viewer-sidebar: #171717ed;
-  --viewer-handle: #202020c9;
-  --viewer-danger: #ffb7b9;
-}
+:root[data-theme="dark"] .remote { --viewer: #0b1321; --viewer-handle: #162235ef; }
 .remote:fullscreen { height: 100%; }
 .remote.android-tools-open { --tool-offset: var(--tool-width); }
 .remote :focus-visible { outline-color: var(--viewer-accent); }
@@ -492,17 +468,14 @@ dialog p { margin: 9px 0 13px; color: var(--muted); font-size: 14px; line-height
 .android-mouse-sizing:not([hidden]) { display: grid; grid-template-columns: auto minmax(0, 1fr) 4ch; align-items: center; gap: 10px; padding: 0 10px; font-size: 13px; color: var(--viewer-ink); }
 .android-mouse-sizing output { text-align: right; font-variant-numeric: tabular-nums; color: var(--viewer-muted); }
 .android-remote-drawer input[type="range"] {
-  --range-filled: #3b3b3b;
-  --range-empty: #c7c7c7;
+  --range-filled: var(--viewer-accent);
+  --range-empty: var(--viewer-line);
   --range-thumb: 16px;
   --range-progress: 0;
   appearance: none; min-width: 0; width: 100%; height: 36px; min-height: 0;
   margin: 0; padding: 0; border: 0; background: transparent;
 }
-:root[data-theme="dark"] .android-remote-drawer input[type="range"] {
-  --range-filled: #707070;
-  --range-empty: #a0a0a0;
-}
+
 .android-remote-drawer input[type="range"]::-webkit-slider-runnable-track {
   /* The thumb center travels between the track edges minus half the thumb width. */
   --range-stop: calc(var(--range-progress) * 100% + (0.5 - var(--range-progress)) * var(--range-thumb));
@@ -554,7 +527,7 @@ dialog p { margin: 9px 0 13px; color: var(--muted); font-size: 14px; line-height
 .remote.android-picture-in-picture .stage { display: flex; margin: 0; pointer-events: none; }
 @media (max-width: 350px) {
   .main { padding-inline: 13px; }
-  .android-device-card { gap: 7px; padding-inline: 8px; }
+
   .android-key-row { gap: 3px; }
 }
 @keyframes content-in {
@@ -565,5 +538,5 @@ dialog p { margin: 9px 0 13px; color: var(--muted); font-size: 14px; line-height
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after, dialog::backdrop { animation: none !important; transition: none !important; }
   .button:active:not(:disabled), .android-nav button:active .nav-indicator,
-  .android-device-card:active > .icon-chevron, .android-setting-row:active > .icon-chevron { transform: none; }
+  .android-setting-row:active > .icon-chevron { transform: none; }
 }

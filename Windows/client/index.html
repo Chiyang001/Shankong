@@ -21,6 +21,7 @@
   <script src="hevc.js" defer></script>
   <script src="session.js" defer></script>
   <script src="account.js" defer></script>
+  <script src="avatars.js" defer></script>
   <script src="desktop.js" defer></script>
   <script src="app.js" defer></script>
   <script src="assist-code.js" defer></script>
@@ -51,6 +52,7 @@
     <symbol id="icon-expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5M4 15v5h5"/></symbol>
     <symbol id="icon-quality" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m6.5 16 4-4 2.5 2.5 4.5-5M8 8.5h.01"/></symbol>
     <symbol id="icon-window" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 9h16m-6 7h3v-3"/></symbol>
+    <symbol id="icon-signal" viewBox="0 0 24 24"><path d="M4.5 19v-3m5 3v-7m5 7V8m5 11V4" stroke-width="2.8"/></symbol>
     <symbol id="icon-volume" viewBox="0 0 24 24"><path d="M4 9h4l4-3v12l-4-3H4zm11.5 1a3 3 0 0 1 0 4m2.5-6a6 6 0 0 1 0 8"/></symbol>
     <symbol id="icon-power" viewBox="0 0 24 24"><path d="M12 3.5V12m4.5-6a7.5 7.5 0 1 1-9 0"/></symbol>
     <symbol id="icon-leave" viewBox="0 0 24 24"><path d="M12 5H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h6m0-7h8m-3-3 3 3-3 3"/></symbol>
@@ -60,6 +62,9 @@
     <symbol id="icon-ellipsis" viewBox="0 0 24 24"><path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="3"/></symbol>
     <symbol id="icon-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.6-4.5 6.4-.9z"/></symbol>
     <symbol id="icon-eye" viewBox="0 0 24 24"><path d="M3 12s3.2-6 9-6 9 6 9 6-3.2 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 4v6h-6M4 20v-6h6M5 9a8 8 0 0 1 15 1M4 14a8 8 0 0 0 15 1"/></symbol>
+    <symbol id="icon-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5"/></symbol>
     <symbol id="icon-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
   </svg>
   <div class="shell">
@@ -69,25 +74,19 @@
     </header>
 
     <main id="home" class="main">
-      <aside class="desktop-sidebar" id="desktop-sidebar" hidden>
-        <div class="desktop-sidebar-main">
-          <nav class="desktop-navigation" aria-label="闪控导航">
-            <h2 id="desktop-device-list-title">我的设备</h2>
-            <div class="desktop-sidebar-devices" id="desktop-sidebar-devices" hidden>
-              <div id="desktop-device-list" class="desktop-device-list" role="group" aria-labelledby="desktop-device-list-title"></div>
-            </div>
-            <button type="button" class="desktop-nav-button" data-view="devices" aria-current="page"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-grid"></use></svg>全部设备</button>
-            <h2>远程协助</h2>
-            <button type="button" class="desktop-nav-button" data-view="assist"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-link"></use></svg>开始协助</button>
-            <button type="button" class="desktop-nav-button" data-view="favorites"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-star"></use></svg>收藏设备</button>
-          </nav>
-        </div>
-        <button type="button" class="desktop-nav-button desktop-settings-link" data-view="settings"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-settings"></use></svg>设置</button>
+      <header class="desktop-header" id="desktop-header" hidden>
+        <nav class="desktop-navigation" aria-label="闪控导航">
+          <button type="button" data-view="devices" aria-current="page"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-grid"></use></svg>首页</button>
+          <button type="button" data-view="assist"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-connect"/></svg>远程协助</button>
+          <button type="button" data-view="favorites"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-star"></use></svg>我的收藏</button>
+          <button type="button" data-view="history"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-clock"></use></svg>连接记录</button>
+        </nav>
+        <button type="button" class="desktop-settings-link" data-view="settings" title="设置" aria-label="设置"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-settings"></use></svg></button>
         <div class="desktop-profile" id="desktop-profile">
           <button class="desktop-profile-trigger" type="button" id="desktop-profile-trigger" aria-expanded="false" aria-controls="desktop-profile-menu">
             <span class="desktop-profile-avatar" aria-hidden="true">
               <svg class="desktop-icon" id="desktop-profile-guest-icon"><use href="#icon-user"></use></svg>
-              <span id="desktop-profile-initial" hidden></span>
+              <svg class="animal-avatar" id="desktop-profile-avatar" viewBox="0 0 100 100" hidden><use/></svg>
             </span>
             <span class="desktop-profile-copy">
               <strong id="desktop-profile-name">登录 / 注册</strong>
@@ -96,19 +95,76 @@
             <svg class="desktop-icon desktop-profile-chevron" aria-hidden="true"><use href="#icon-chevron-up"></use></svg>
           </button>
           <div class="desktop-profile-menu" id="desktop-profile-menu" role="group" aria-label="账号操作" hidden>
+            <button type="button" id="desktop-change-avatar" aria-haspopup="dialog" hidden><svg class="desktop-icon" aria-hidden="true"><use href="#icon-user"/></svg>更换头像</button>
             <button type="button" data-open-account="login"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-user"></use></svg>登录</button>
             <button type="button" data-open-account="register"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-user-add"></use></svg>注册账号</button>
           </div>
         </div>
-      </aside>
+      </header>
       <div class="desktop-workspace" id="desktop-workspace" hidden>
-        <section id="desktop-devices" class="desktop-view">
-          <div class="desktop-page-heading"><h1>我的设备</h1><button type="button" class="button quiet compact" id="desktop-device-refresh" hidden>重试</button></div>
+        <section id="desktop-devices" class="desktop-view" aria-label="我的设备">
+          <button class="desktop-text-button" type="button" id="desktop-back" hidden><svg class="desktop-icon" aria-hidden="true"><use href="#icon-arrow"/></svg><span>返回设备列表</span></button>
+          <template id="device-tile">
+            <article class="device-tile">
+              <button type="button" class="tile-open">
+                <span class="tile-art" aria-hidden="true"><span class="tile-screen"></span></span>
+                <span class="tile-status"></span>
+                <span class="tile-copy"><strong></strong><small></small></span>
+              </button>
+              <button class="tile-star" type="button"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-star"/></svg></button>
+              <div class="tile-actions"></div>
+            </article>
+          </template>
+          <div id="desktop-device-toolbar" class="device-toolbar">
+            <h1>我的设备</h1>
+            <label class="device-search">
+              <svg class="desktop-icon" aria-hidden="true"><use href="#icon-search"/></svg>
+              <input id="desktop-search" type="search" placeholder="搜索设备" aria-label="搜索设备" title="搜索名称或系统 (Ctrl+F)">
+            </label>
+            <button type="button" id="desktop-online" aria-pressed="false">仅在线</button>
+            <button type="button" id="desktop-layout" title="切换到列表" aria-label="切换到列表"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-list"/></svg></button>
+            <button type="button" id="desktop-device-refresh" title="刷新设备" aria-label="刷新设备"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-refresh"/></svg></button>
+          </div>
           <div class="desktop-account-notice" id="desktop-account-notice"></div>
           <button class="button quiet" type="button" id="desktop-restore-device" hidden>重新添加本机</button>
-          <div id="desktop-device-overview" class="desktop-device-overview" hidden></div>
+          <div id="desktop-device-overview" class="device-gallery" hidden></div>
           <div class="desktop-device-detail desktop-card" id="desktop-device-detail">
             <div class="desktop-device-header">
+              <svg class="desktop-device-art" viewBox="0 0 400 260" aria-hidden="true">
+                <defs>
+                  <linearGradient id="frame" x2=".95" y2=".4">
+                    <stop stop-color="#526787"/><stop offset=".5" stop-color="#243e66"/><stop offset="1" stop-color="#0e2039"/>
+                  </linearGradient>
+                  <linearGradient id="stand" x2="0" y2="1">
+                    <stop stop-color="#496889"/><stop offset=".82" stop-color="#cbd9ea"/><stop offset="1" stop-color="#fafdff"/>
+                  </linearGradient>
+                  <radialGradient id="ground">
+                    <stop stop-color="#143669" stop-opacity=".36"/><stop offset="1" stop-color="#143669" stop-opacity="0"/>
+                  </radialGradient>
+                  <clipPath id="display-cut"><rect width="248" height="143" rx="6"/></clipPath>
+                  <clipPath id="phone-cut"><rect width="65" height="132" rx="10"/></clipPath>
+                  <image id="device-wallpaper" href="assist-folds.webp" width="248" height="143" preserveAspectRatio="xMidYMid slice"/>
+                </defs>
+                <ellipse cx="211" cy="224" rx="167" ry="18" fill="url(#ground)"/>
+                <path d="M150 181h52l5 30q1 4 19 6v4H126v-4q18-2 19-6Z" fill="url(#stand)"/>
+                <rect x="126" y="219" width="100" height="4" rx="2" fill="#788ca6"/>
+                <g transform="translate(52 43)">
+                  <rect x="-8" y="-8" width="264" height="159" rx="13" fill="url(#frame)" stroke="#99b7d6" stroke-width="2"/>
+                  <use href="#device-wallpaper" clip-path="url(#display-cut)"/>
+                  <path d="M6 0H124L42 143H6q-6 0-6-6V6q0-6 6-6" fill="#fff" opacity=".08"/>
+                </g>
+                <g transform="translate(276 93)">
+                  <rect x="-5" y="-5" width="75" height="142" rx="15" fill="url(#frame)" stroke="#96b1d2" stroke-width="2"/>
+                  <g clip-path="url(#phone-cut)"><use href="#device-wallpaper" x="-123" y="-4"/></g>
+                  <rect x="23" y="4" width="19" height="5" rx="3" fill="#0d2141"/>
+                  <path d="M22 127h21" stroke="white" stroke-width="2" stroke-linecap="round"/>
+                </g>
+                <g transform="translate(278 91) rotate(-10)">
+                  <rect x="-23" y="-21" width="46" height="46" rx="14" fill="#123e72" opacity=".18"/>
+                  <rect x="-23" y="-23" width="46" height="46" rx="14" fill="#f7fbff"/>
+                  <path d="M-11-5h22l-5-5M11 5h-22l5 5" stroke="#0065cf" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                </g>
+              </svg>
               <span class="desktop-device-symbol" aria-hidden="true"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-monitor"></use></svg></span>
               <div class="desktop-detail-copy">
                 <h2 id="desktop-device-title">登录后查看设备</h2>
@@ -149,23 +205,47 @@
             <div id="desktop-quick-actions"></div>
             <button class="button quiet" type="button" id="desktop-quick-add" aria-haspopup="dialog">＋ 添加应用</button>
           </section>
-          <div class="desktop-assist-entry">
-            <span>有对方的邀请码？</span>
-            <button class="desktop-text-button" id="desktop-go-assist" type="button">前往远程协助<svg class="desktop-icon" aria-hidden="true"><use href="#icon-arrow"></use></svg></button>
-          </div>
         </section>
         <section id="desktop-assist" class="desktop-view" hidden>
           <div class="desktop-page-heading"><h1>远程协助</h1></div>
-          <button class="button quiet" id="desktop-clipboard-invite" type="button" hidden>使用剪贴板中的邀请码</button>
+          <div class="desktop-connect">
+            <section class="panel join-panel">
+              <h2>连接远程设备</h2>
+              <form id="join-form">
+                <div class="invite-label">
+                  <label for="join-code">输入对方的 8 位邀请码</label>
+                  <button type="button" id="desktop-clipboard-invite" hidden>粘贴邀请码</button>
+                </div>
+                <div class="assist-code">
+                  <input id="join-code" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="64" required>
+                  <div class="assist-code-cells" aria-hidden="true"></div>
+                  <span class="assist-code-legacy" aria-hidden="true">已粘贴旧版邀请码</span>
+                </div>
+                <button class="button primary" type="submit" id="join-button">连接<svg class="desktop-icon" aria-hidden="true"><use href="#icon-arrow"></use></svg></button>
+              </form>
+            </section>
+            <section class="panel host-panel">
+              <h2><svg class="desktop-icon" aria-hidden="true"><use href="#icon-share"/></svg>共享本机</h2>
+              <p id="host-description">对方发起请求后，由你确认共享</p>
+              <div class="code-area" id="code-area" hidden>
+                <div class="code-row"><output id="invite-code" aria-label="一次性邀请码"></output><button id="copy-button" class="button quiet compact" type="button"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-copy"></use></svg>复制</button></div>
+              </div>
+              <button class="button secondary" type="button" id="create-button"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-key"></use></svg>生成邀请码</button>
+            </section>
+          </div>
+          <p class="assist-reminder"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-shield-check"/></svg>请只将一次性邀请码发给你信任的人。共享期间可随时结束会话。</p>
+        </section>
+        <section id="desktop-history" class="desktop-view" hidden>
+          <div class="desktop-page-heading"><h1>连接记录</h1></div>
           <section id="desktop-recent" class="desktop-card desktop-recent">
             <div class="desktop-setting-row"><h2>最近连接</h2><button type="button" class="button quiet compact" id="desktop-clear-recent">清除记录</button></div>
-            <div id="desktop-recent-list" class="desktop-device-overview"></div>
+            <div id="desktop-recent-list" class="device-gallery" data-layout="list"></div>
             <ul id="desktop-assist-history" aria-label="邀请码协助记录" hidden></ul>
           </section>
         </section>
         <section id="desktop-favorites" class="desktop-view" hidden>
-          <div class="desktop-page-heading"><h1>收藏设备</h1></div>
-          <div id="desktop-favorite-list" class="desktop-device-overview"></div>
+          <div class="desktop-page-heading"><h1>我的收藏</h1></div>
+          <div id="desktop-favorite-list" class="device-gallery"></div>
         </section>
         <section id="desktop-settings" class="desktop-view" hidden>
           <div class="desktop-page-heading"><h1>设置</h1></div>
@@ -179,6 +259,17 @@
           <section id="settings-about" class="desktop-settings-panel" role="tabpanel" aria-labelledby="tab-about" hidden><div class="about-card">
               <div class="about-brands"><img src="logo.png" alt="闪控 Logo"><span aria-hidden="true"></span><img src="developer-logo.png" alt="炽阳001 开发者 Logo"></div>
               <h2>闪控</h2><p>版本 <span id="about-version">—</span></p>
+              <div class="about-updates" id="about-updates" hidden>
+                <div class="update-row">
+                  <div>
+                    <strong id="update-status" role="status">正在检查更新…</strong>
+                    <button type="button" class="desktop-text-button" id="update-view" hidden>查看更新</button>
+                    <a id="update-releases" href="https://github.com/Chiyang001/Shankong/releases" target="_blank" rel="noopener noreferrer" hidden>查看发布页 ↗</a>
+                  </div>
+                  <button type="button" class="button compact primary" id="update-check"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-refresh"/></svg>检查更新</button>
+                </div>
+                <label class="update-choice"><input type="checkbox" id="update-reminders" checked>启动时提醒我有新版本</label>
+              </div>
               <dl><div><dt>开发者</dt><dd>炽阳001</dd></div>
               <div><dt>B站主页</dt><dd><a target="_blank" rel="noopener noreferrer" href="https://space.bilibili.com/404891612">炽阳001 的个人空间 ↗</a></dd></div>
               <div><dt>GitHub 仓库</dt><dd><a target="_blank" rel="noopener noreferrer" href="https://github.com/Chiyang001?tab=repositories">Chiyang001 的仓库 ↗</a></dd></div></dl>
@@ -271,29 +362,6 @@
         <ul class="account-devices" id="account-devices" aria-label="账号设备" hidden></ul>
       </section>
 
-      <div class="device-grid">
-        <section class="panel host-panel">
-          <div class="panel-title"><span class="panel-icon" aria-hidden="true"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-share"></use></svg></span><div><h2>共享本机</h2><p id="host-description">收到连接请求后，由你决定是否共享。</p></div></div>
-          <div class="code-area" id="code-area" hidden>
-            <div class="field-title">一次性邀请码</div>
-            <div class="code-row"><output id="invite-code"></output><button id="copy-button" class="button quiet compact" type="button"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-copy"></use></svg>复制</button></div>
-          </div>
-          <button class="button secondary" type="button" id="create-button"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-key"></use></svg>生成邀请码</button>
-        </section>
-        <section class="panel join-panel">
-          <div class="panel-title"><span class="panel-icon accent" aria-hidden="true"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-connect"></use></svg></span><div><h2>连接远程设备</h2><p>使用对方生成的一次性邀请码。</p></div></div>
-          <form id="join-form">
-            <label class="field-title" for="join-code">邀请码</label>
-            <div class="assist-code">
-              <input id="join-code" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="64" required>
-              <div class="assist-code-cells" aria-hidden="true"></div>
-              <span class="assist-code-legacy" aria-hidden="true">已粘贴旧版邀请码</span>
-            </div>
-            <button class="button primary" type="submit" id="join-button">发起连接<svg class="desktop-icon" aria-hidden="true"><use href="#icon-arrow"></use></svg></button>
-          </form>
-        </section>
-      </div>
-
       <section class="session-strip" id="session-status" aria-label="连接状态" hidden>
         <div class="strip-indicator" aria-hidden="true"><svg class="desktop-icon session-working" aria-hidden="true"><use href="#icon-clock"></use></svg><svg class="desktop-icon session-connected" aria-hidden="true"><use href="#icon-check"></use></svg><svg class="desktop-icon session-error" aria-hidden="true"><use href="#icon-alert"></use></svg><svg class="desktop-icon session-done" aria-hidden="true"><use href="#icon-finish"></use></svg></div>
         <div class="status-copy" role="status"><strong id="status-title"></strong><span id="status-detail"></span></div>
@@ -309,9 +377,14 @@
           <img id="remote-logo" src="logo.png" alt="" width="28" height="28" hidden>
           <div class="remote-identity">
             <strong id="remote-title">远程屏幕</strong>
-            <time id="remote-elapsed" class="remote-elapsed" hidden>00:00</time>
+            <div class="remote-connection">
+              <span id="route-label" data-connected="false">正在连接</span>
+              <time id="remote-elapsed" class="remote-elapsed" hidden>00:00</time>
+            </div>
           </div>
-          <span class="route" id="route-label">正在连接</span><span class="route" id="permission-label">查看</span>
+        </div>
+        <div id="remote-phone" hidden>
+          <svg class="desktop-icon" aria-hidden="true"><use href="#icon-phone"></use></svg>手机屏幕<span id="remote-phone-size"></span>
         </div>
         <div class="remote-display" id="remote-display" hidden>
           <div class="remote-desktop-tabs" id="remote-desktop-tabs" role="group" aria-label="虚拟桌面"></div>
@@ -323,10 +396,12 @@
         </div>
         <div class="remote-actions" id="remote-actions">
           <button type="button" class="button quiet compact" id="remote-home" hidden>返回设备页</button>
+          <button type="button" id="remote-network" aria-label="显示网络状态" aria-controls="remote-stats" aria-pressed="false">
+            <svg class="desktop-icon" aria-hidden="true"><use href="#icon-signal"></use></svg><span id="remote-latency">网络</span>
+          </button>
           <button type="button" class="button quiet compact" id="remote-options" aria-label="控制中心" aria-controls="remote-tools" aria-expanded="false" hidden><svg class="desktop-icon" aria-hidden="true"><use href="#icon-settings"></use></svg><span class="remote-options-label">控制中心</span></button>
           <button type="button" class="button quiet compact" id="right-click" aria-pressed="false" hidden><svg class="desktop-icon" aria-hidden="true"><use href="#icon-mouse"></use></svg>右键</button>
           <button type="button" class="button quiet compact" id="keys-button" aria-expanded="false" hidden><svg class="desktop-icon" aria-hidden="true"><use href="#icon-keyboard"></use></svg>按键</button>
-          <button type="button" class="button quiet compact fullscreen" id="fullscreen-button"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-expand"></use></svg><span class="button-label">全屏</span></button>
           <button type="button" class="button danger compact" id="stop-remote"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-leave"></use></svg>断开</button>
         </div>
       </div>
@@ -339,9 +414,6 @@
           <button type="button" data-remote-submenu aria-controls="remote-panel-safety" aria-expanded="false"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-shield-check"></use></svg>安全与权限</button>
           <button type="button" data-remote-submenu aria-controls="remote-panel-tools" aria-expanded="false"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-grid"></use></svg>工具</button>
           <button type="button" data-remote-submenu id="remote-power-tools" aria-controls="remote-panel-power" aria-expanded="false" hidden><svg class="desktop-icon" aria-hidden="true"><use href="#icon-power"></use></svg>电源</button>
-          <div class="remote-menu-divider"></div>
-          <button type="button" id="remote-menu-fullscreen"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-expand"></use></svg>全屏 <kbd data-menu-shortcut="fullscreen"></kbd></button>
-          <button type="button" id="remote-menu-stop"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-leave"></use></svg>退出远控</button>
         </div>
         <section class="remote-submenu" id="remote-panel-display" aria-label="显示器" hidden>
           <div class="remote-submenu-head"><strong>显示器</strong></div>
@@ -381,13 +453,26 @@
         </section>
         <section class="remote-submenu" id="remote-panel-window" aria-label="窗口" hidden>
           <div class="remote-submenu-head"><strong>窗口</strong></div>
-          <label class="remote-setting">画面缩放<select id="remote-scale"><option value="fit">自适应</option><option value="actual">实际大小 1:1</option></select></label>
+          <fieldset id="remote-scale">
+            <legend>画面缩放</legend>
+            <label><input type="radio" name="remote-scale" value="fit" checked><span class="scale-sample" aria-hidden="true"></span>自适应</label>
+            <label><input type="radio" name="remote-scale" value="actual"><span class="scale-sample" aria-hidden="true"></span>实际大小 1:1</label>
+          </fieldset>
           <button type="button" id="remote-mini" aria-pressed="false">小窗模式 <span aria-hidden="true" class="remote-toggle"></span></button>
-          <label class="remote-setting">小窗不透明度<input type="range" min="50" max="100" value="100" id="remote-opacity"></label>
+          <div class="remote-slider">
+            <label for="remote-opacity">小窗不透明度</label><output for="remote-opacity">100%</output>
+            <input type="range" min="50" max="100" value="100" id="remote-opacity">
+            <span>50%</span><span>100%</span>
+          </div>
         </section>
         <section class="remote-submenu" id="remote-panel-sound" aria-label="声音" hidden>
           <div class="remote-submenu-head"><strong>声音</strong></div>
-          <label class="remote-setting">播放音量<input type="range" id="remote-volume" min="0" max="100" value="100" disabled></label>
+          <div class="remote-slider">
+            <label for="remote-volume">播放音量</label><output for="remote-volume">100%</output>
+            <input type="range" id="remote-volume" min="0" max="100" value="100" disabled>
+            <span>静音</span><span>100%</span>
+          </div>
+          <p id="remote-audio-note" class="remote-menu-status" hidden>当前会话未共享声音。</p>
           <button type="button" id="remote-mute" aria-pressed="false" disabled>被控端静音 <span aria-hidden="true" class="remote-toggle"></span></button>
         </section>
         <section class="remote-submenu" id="remote-panel-safety" aria-label="安全与权限" hidden>
@@ -404,7 +489,7 @@
         </section>
         <section class="remote-submenu" id="remote-panel-tools" aria-label="工具" hidden>
           <div class="remote-submenu-head"><strong>工具</strong></div>
-          <button type="button" id="remote-screenshot">保存截图</button>
+          <button type="button" id="remote-screenshot">保存截图<kbd data-menu-shortcut="screenshot"></kbd></button>
           <button type="button" id="windows-terminal-open" hidden>打开终端</button>
           <button type="button" id="remote-record">录制远程画面</button>
           <button type="button" id="remote-annotate" aria-pressed="false">画面批注 <span aria-hidden="true" class="remote-toggle"></span></button>
@@ -412,6 +497,11 @@
           <button type="button" id="file-viewer" hidden>文件传输</button>
           <button type="button" id="remote-stats-toggle" aria-pressed="false">显示网络状态 <span aria-hidden="true" class="remote-toggle"></span></button>
         </section>
+        <div class="remote-tools-footer">
+          <span class="remote-access"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-shield-check"></use></svg><span id="permission-label">仅查看</span></span>
+          <button type="button" id="fullscreen-button"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-expand"></use></svg><span class="button-label">全屏</span><kbd data-menu-shortcut="fullscreen"></kbd></button>
+          <button type="button" id="remote-menu-stop"><svg class="desktop-icon" aria-hidden="true"><use href="#icon-leave"></use></svg>退出远控</button>
+        </div>
       </div>
       <div class="key-bar" id="key-bar" hidden>
         <button type="button" data-key="Escape">Esc</button><button type="button" data-key="Tab">Tab</button><button type="button" data-key="Enter">Enter</button><button type="button" data-key="Backspace">⌫</button><button type="button" data-key="ArrowLeft">←</button><button type="button" data-key="ArrowUp">↑</button><button type="button" data-key="ArrowDown">↓</button><button type="button" data-key="ArrowRight">→</button>
@@ -424,10 +514,10 @@
         <canvas id="remote-annotation" class="remote-annotation" aria-label="画面批注画布" hidden></canvas>
       </div>
       <dl class="remote-stats" id="remote-stats" aria-label="连接详情" hidden>
-        <div><dt>连接</dt><dd id="remote-stats-route">—</dd></div>
+        <div class="remote-stats-heading"><dt><svg class="desktop-icon" aria-hidden="true"><use href="#icon-signal"></use></svg>网络状态</dt><dd id="remote-stats-route">—</dd></div>
         <div><dt>屏幕采集</dt><dd id="remote-stats-capture">—</dd></div>
         <div><dt>视频编码</dt><dd id="remote-stats-codec">—</dd></div>
-        <div><dt>往返延迟</dt><dd id="remote-stats-rtt">—</dd></div>
+        <div><dt>往返延迟<svg id="remote-trend" viewBox="0 0 60 16" aria-hidden="true"><polyline/></svg></dt><dd id="remote-stats-rtt">—</dd></div>
         <div><dt>视频缓冲</dt><dd id="remote-stats-buffer">—</dd></div>
         <div><dt>视频解码</dt><dd id="remote-stats-decode">—</dd></div>
         <div><dt>画面尺寸</dt><dd id="remote-stats-size">—</dd></div>
@@ -459,6 +549,50 @@
       </div>
       <p class="field-error" id="proxy-error" role="alert" hidden></p>
     </form>
+  </dialog>
+
+  <dialog id="update-dialog" aria-labelledby="update-title" aria-describedby="update-message">
+    <div class="update-banner">
+      <h2 id="update-title">发现新版本</h2>
+      <div class="update-versions">
+        <span id="update-current"></span><svg class="desktop-icon" aria-hidden="true"><use href="#icon-arrow"/></svg>
+        <strong id="update-latest"></strong>
+      </div>
+    </div>
+    <div class="update-content">
+      <div class="update-row">
+        <span id="update-size"></span>
+        <a href="https://github.com/Chiyang001/Shankong/releases" target="_blank" rel="noopener noreferrer">更新日志 ↗</a>
+      </div>
+      <p id="update-message" role="status"></p>
+      <progress id="update-progress" max="100" value="0" aria-label="下载进度" hidden></progress>
+      <label class="update-choice"><input type="checkbox" id="update-silent">不再提醒</label>
+      <div class="dialog-actions">
+        <button class="button quiet" type="button" id="update-later" autofocus>稍后再说</button>
+        <button class="button primary" type="button" id="update-install">立即更新</button>
+        <a class="button primary" id="update-open-release" href="https://github.com/Chiyang001/Shankong/releases" target="_blank" rel="noopener noreferrer" hidden>查看发布页 ↗</a>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="avatar-dialog" aria-labelledby="avatar-title">
+    <div class="dialog-heading">
+      <h2 id="avatar-title">更换头像</h2>
+      <button type="button" class="button quiet compact" id="avatar-close" aria-label="关闭">×</button>
+    </div>
+    <div class="avatar-preview">
+      <svg class="animal-avatar" viewBox="0 0 100 100" aria-hidden="true"><use/></svg>
+      <strong id="avatar-name" aria-live="polite"></strong>
+      <button type="button" class="desktop-text-button" id="avatar-random">
+        <svg class="desktop-icon" aria-hidden="true"><use href="#icon-refresh"/></svg>随机换一个
+      </button>
+    </div>
+    <div id="avatar-library" role="radiogroup" aria-label="头像库"></div>
+    <div class="avatar-actions">
+      <span>仅保存在这台电脑</span>
+      <button class="button quiet" type="button" id="avatar-cancel">取消</button>
+      <button class="button primary" type="button" id="avatar-save">保存头像</button>
+    </div>
   </dialog>
 
   <dialog id="account-dialog" aria-labelledby="account-dialog-title">

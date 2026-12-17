@@ -84,13 +84,11 @@ body:has(#android-terminal-panel[open]) { overflow: hidden; }
 .android-terminal-screen .xterm-scrollable-element > .scrollbar { visibility: hidden; pointer-events: none; }
 .android-drawer-group .android-display-label { display: grid; gap: 4px; margin: 4px 10px; padding-bottom: 7px; color: var(--viewer-muted); font-size: 12px; }
 .android-drawer-group select { width: 100%; padding: 7px; border: 1px solid var(--viewer-line); border-radius: 10px; background: var(--viewer-control); color: var(--viewer-ink); font: inherit; }
-.android-device-thumb { width: 40px; height: 40px; border-radius: 15px; object-fit: cover; }
 .icon-phone::before { inset: 1px 5px; border: 1.6px solid currentColor; border-radius: 4px; }
 .icon-phone::after { width: 4px; height: 1.5px; left: 8px; bottom: 4px; border-radius: 1px; background: currentColor; }
 .android-device-group-toggle { display: flex; align-items: center; gap: 7px; padding: 2px 8px 2px 0; border: 0; background: transparent; color: var(--muted); font-weight: 650; }
 .android-device-group-toggle::after { content: ""; width: 5px; height: 5px; transform: translateY(-1px) rotate(45deg); border: solid currentColor; border-width: 0 1px 1px 0; }
 .android-device-group-toggle[aria-expanded="true"]::after { transform: translateY(1px) rotate(225deg); }
-.android-device-card[data-online="false"] .android-device-thumb { filter: grayscale(1); opacity: .8; }
 @media (min-width: 530px) {
   .android-utility-dialog { width: min(100%, 560px); }
 }

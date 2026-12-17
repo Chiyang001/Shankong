@@ -28,6 +28,7 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
 
   const appearances = { system: '跟随系统', light: '浅色', dark: '深色' };
   const appearanceDialog = $('appearance-dialog');
+  FlashAndroidUpdates.setup({ native, isBusy: () => Boolean(getSession()) });
   $('about-button').addEventListener('click', () => {
     $('about-dialog').showModal();
     native.getVersion().then(version => { $('about-version').textContent = version; }).catch(() => {});
@@ -54,7 +55,6 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
   });
 
   let activePage = 'devices';
-  const deviceViews = { available: '可控设备', all: '全部设备', favorites: '收藏设备', recent: '最近连接' };
   const filters = $('android-device-filters');
   const restore = $('android-restore-device');
   const assistHistoryKey = 'flash.android.assist-history';
@@ -78,6 +78,86 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
   const cancelConnection = $('android-cancel-connect');
   const sessionStrip = home.querySelector('.session-strip');
   const collapsed = new Set();
+  const search = $('device-search');
+  const searchToggle = $('device-search-toggle');
+  const layout = $('device-layout');
+  const gallery = $('android-device-groups');
+  const avatarPicker = $('avatar-dialog');
+  const animalNames = new Map([...document.querySelectorAll('symbol[data-avatar]')].map(node => [node.id, node.dataset.avatar]));
+  let animal;
+  let draftAnimal;
+  let lastGallery = '';
+
+  function randomAnimal(except) {
+    const choices = [...animalNames.keys()].filter(id => id !== except);
+    return choices[Math.floor(Math.random() * choices.length)];
+  }
+  function displayAnimal() {
+    for (const button of document.querySelectorAll('.avatar-button')) {
+      button.querySelector('i').hidden = Boolean(animal);
+      button.querySelector('svg').toggleAttribute('hidden', !animal);
+      button.querySelector('use').setAttribute('href', animal ? '#' + animal : '');
+    }
+    $('profile-avatar').setAttribute('aria-label', animal ? '更换头像' : '登录');
+    $('profile-shortcut').setAttribute('aria-label', animal ? '账号设置' : '登录');
+  }
+  function previewAnimal(id) {
+    draftAnimal = id;
+    const preview = avatarPicker.querySelector('.animal-choice svg');
+    preview.querySelector('use').setAttribute('href', '#' + id);
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      preview.animate([{ transform: 'scale(.86) rotate(-7deg)' }, { transform: 'scale(1.06)' }, { transform: 'none' }], 260);
+    }
+    $('animal-name').textContent = animalNames.get(id);
+    for (const button of $('animal-library').children) button.setAttribute('aria-pressed', String(button.dataset.id === id));
+  }
+  for (const [id, name] of animalNames) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.id = id;
+    button.setAttribute('aria-label', name);
+    button.innerHTML = '<svg viewBox="0 0 100 100"><use/></svg>';
+    button.querySelector('use').setAttribute('href', '#' + id);
+    button.addEventListener('click', () => previewAnimal(id));
+    $('animal-library').append(button);
+  }
+  $('profile-shortcut').addEventListener('click', () => libraryKey ? showPage('profile') : login.click());
+  $('profile-avatar').addEventListener('click', () => {
+    if (!animal) return login.click();
+    avatarPicker.showModal();
+    previewAnimal(animal);
+  });
+  $('random-animal').addEventListener('click', () => previewAnimal(randomAnimal(draftAnimal)));
+  $('avatar-close').addEventListener('click', () => avatarPicker.close());
+  $('save-animal').addEventListener('click', () => {
+    if (!libraryKey || !draftAnimal) return;
+    animal = draftAnimal;
+    saveList(libraryKey + '/avatar', [animal]);
+    displayAnimal();
+    avatarPicker.close();
+  });
+  function setLayout(compact) {
+    gallery.classList.toggle('compact', compact);
+    layout.setAttribute('aria-label', compact ? '切换到卡片' : '切换到列表');
+    layout.firstElementChild.toggleAttribute('hidden', compact);
+    layout.lastElementChild.toggleAttribute('hidden', !compact);
+  }
+  displayAnimal();
+  setLayout(readList('flash.android.layout')[0] === 'list');
+  layout.addEventListener('click', () => {
+    setLayout(!gallery.classList.contains('compact'));
+    saveList('flash.android.layout', [gallery.classList.contains('compact') ? 'list' : 'cards']);
+    lastGallery = '';
+    renderGroups();
+  });
+  function toggleSearch(open) {
+    search.hidden = !open;
+    searchToggle.setAttribute('aria-expanded', String(open));
+    if (open) search.focus();
+    else search.value = '';
+  }
+  searchToggle.addEventListener('click', () => { toggleSearch(search.hidden); renderGroups(); });
+  search.addEventListener('input', renderGroups);
 
   function selectedDevice() {
     const entry = deviceEntries.find(device => device.id === selected);
@@ -140,6 +220,12 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     if (page) showPage(page);
   });
   window.addEventListener('flash-android-back', event => {
+    if (!event.defaultPrevented && activePage === 'devices' && !search.hidden) {
+      event.preventDefault();
+      toggleSearch(false);
+      renderGroups();
+      return;
+    }
     if (event.defaultPrevented || activePage === 'devices') return;
     event.preventDefault();
     showPage('devices');
@@ -150,6 +236,7 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     const view = event.target.closest('button')?.dataset.deviceView;
     if (!view || view === deviceView) return;
     deviceView = view;
+    toggleSearch(false);
     renderGroups();
   });
 
@@ -161,10 +248,13 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
   }
 
   function renderGroups() {
-    const target = $('android-device-groups');
+    const target = gallery;
     target.replaceChildren();
-    const computers = deviceEntries.filter(entry => entry.platform === 'windows');
-    const phones = deviceEntries.filter(entry => entry.platform === 'android');
+    const query = search.value.trim().toLowerCase();
+    const matches = deviceEntries.filter(item => !query ||
+      (item.name + ' ' + item.platform + (item.platform === 'android' ? ' 手机 平板' : ' 电脑')).toLowerCase().includes(query));
+    const computers = matches.filter(entry => entry.platform === 'windows');
+    const phones = matches.filter(entry => entry.platform === 'android');
     const signedIn = Boolean(deviceState?.accountEmail);
     const catalog = {
       available: [['在线设备', computers.filter(entry => entry.online)], ['离线设备', computers.filter(entry => !entry.online)]],
@@ -173,7 +263,8 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
       recent: [['账号设备', recent.flatMap(id => computers.filter(entry => entry.id === id))]],
     };
     const groups = catalog[deviceView];
-    $('android-device-title').textContent = deviceViews[deviceView];
+    $('android-devices').classList.toggle('guest', !signedIn);
+    $('android-devices').querySelector('.android-page-actions').hidden = !signedIn;
     filters.hidden = !signedIn && !assistHistory.length;
     let visibleFilters = 0;
     for (const button of filters.children) {
@@ -186,13 +277,17 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     }
     filters.style.setProperty('--filter-count', visibleFilters);
     const showEmpty = !groups.some(([, entries]) => entries.length);
-    $('android-account-empty').hidden = !showEmpty || !['available', 'all'].includes(deviceView);
-    if (showEmpty && (deviceView === 'favorites' || deviceView === 'recent' && !assistHistory.length)) {
+    $('android-account-empty').hidden = !!query || !showEmpty || !['available', 'all'].includes(deviceView);
+    if (showEmpty && (query || deviceView === 'favorites' || deviceView === 'recent' && !assistHistory.length)) {
       const message = document.createElement('p');
       message.className = 'android-library-empty';
-      message.textContent = deviceView === 'favorites' ? '可在设备详情中收藏电脑。' : '暂无连接记录。';
+      message.textContent = query ? '没有匹配的设备' : deviceView === 'favorites' ? '点按电脑卡片上的星标，收藏常用设备。' : '暂无连接记录。';
       target.append(message);
     }
+    const signature = JSON.stringify([deviceView, groups.map(([, items]) => items.map(item => item.id))]);
+    const reveal = signature !== lastGallery && !query;
+    lastGallery = signature;
+    let index = 0;
     for (const [label, entries] of groups) {
       if (!entries.length) continue;
       const group = document.createElement('section');
@@ -200,12 +295,12 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
       group.className = 'android-device-group';
       const rows = document.createElement('div');
       rows.className = 'android-device-list';
-      if (deviceView !== 'available') heading.textContent = `${label} · ${entries.length}`;
+      if (deviceView !== 'available') heading.textContent = label;
       else {
         const toggle = document.createElement('button');
         toggle.type = 'button';
         toggle.className = 'android-device-group-toggle';
-        toggle.textContent = `${label} · ${entries.length}`;
+        toggle.textContent = label;
         toggle.setAttribute('aria-expanded', String(!collapsed.has(label)));
         toggle.addEventListener('click', () => {
           if (collapsed.has(label)) collapsed.delete(label);
@@ -218,35 +313,71 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
       }
       group.append(heading, rows);
       for (const entry of entries) {
-        const card = document.createElement('button');
-        card.type = 'button';
-        card.className = 'android-device-card';
+        const card = document.createElement('article');
+        card.className = 'mobile-device';
         card.dataset.deviceId = entry.id;
         card.dataset.online = String(entry.online);
-        card.innerHTML = `<span class="device-symbol" aria-hidden="true"><i class="icon icon-${entry.platform === 'android' ? 'phone' : 'monitor'}"></i></span>
-          <span class="android-device-copy"><strong></strong><small></small></span>
-          <span class="device-state"></span><i class="icon icon-chevron" aria-hidden="true"></i>`;
+        const phone = entry.platform === 'android';
+        card.dataset.kind = phone ? 'phone' : 'computer';
+        if (reveal) {
+          card.classList.add('reveal');
+          card.style.animationDelay = Math.min(index++, 5) * 40 + 'ms';
+        }
+        card.innerHTML = `<button type="button" class="device-open">
+          <span class="device-art"><span class="${phone ? 'handset' : 'notebook'}"></span></span>
+          <span class="device-state"></span>
+          <span class="android-device-copy"><strong></strong><small></small></span></button>`;
         card.querySelector('strong').textContent = entry.name;
         card.querySelector('small').textContent = entry.platform === 'android' ? 'Android' : 'Windows 电脑';
         const preview = globalThis.FlashAndroidTools?.thumbnail(entry.id);
         if (preview) {
           const image = document.createElement('img');
-          image.className = 'android-device-thumb';
           image.alt = '';
           image.src = preview;
-          card.querySelector('.device-symbol').replaceWith(image);
+          card.querySelector('.device-art span').append(image);
         }
         showDeviceState(card.querySelector('.device-state'), entry);
-        card.addEventListener('click', () => {
+        const open = () => {
           selected = entry.id;
           renderDetail();
           showPage('detail');
+        };
+        card.querySelector('.device-open').addEventListener('click', open);
+        if (!phone && libraryKey) {
+          const star = document.createElement('button');
+          star.type = 'button';
+          star.className = 'device-star';
+          star.innerHTML = '<svg class="line-icon" viewBox="0 0 24 24"><path d="m12 2 3 6.5 7 .9-5.1 5 1.3 7L12 18l-6.2 3.4 1.3-7L2 9.4l7-.9Z"/></svg>';
+          const syncStar = () => {
+            const saved = favorites.includes(entry.id);
+            star.setAttribute('aria-label', (saved ? '取消收藏' : '收藏') + entry.name);
+            star.setAttribute('aria-pressed', String(saved));
+          };
+          syncStar();
+          star.addEventListener('click', () => {
+            toggleFavorite(entry.id);
+            if (deviceView === 'favorites') renderGroups();
+            else syncStar();
+          });
+          card.append(star);
+        }
+        const action = document.createElement('button');
+        action.type = 'button';
+        action.className = 'tile-action';
+        const available = !phone && !entry.own && entry.online && !entry.busy && !getSession() && !deviceState.busy;
+        action.classList.toggle('connect', available);
+        action.textContent = available ? '立即连接' : '查看详情';
+        action.setAttribute('aria-label', action.textContent + ' ' + entry.name);
+        action.addEventListener('click', () => {
+          open();
+          if (available && selectedDevice()?.canConnect) connect.click();
         });
+        card.append(action);
         rows.append(card);
       }
       target.append(group);
     }
-    if (deviceView !== 'recent' || showEmpty && !assistHistory.length) return;
+    if (query || deviceView !== 'recent' || showEmpty && !assistHistory.length) return;
     if (assistHistory.length) {
       const group = document.createElement('section');
       group.className = 'android-device-group';
@@ -340,11 +471,14 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     globalThis.FlashAndroidTools?.deviceChanged(entry);
   }
 
+  function toggleFavorite(id) {
+    favorites = favorites.includes(id) ? favorites.filter(item => item !== id) : [...favorites, id];
+    saveLibrary();
+  }
   $('android-favorite').addEventListener('click', () => {
     const entry = selectedDevice();
     if (entry?.platform !== 'windows' || !libraryKey) return;
-    favorites = favorites.includes(entry.id) ? favorites.filter(id => id !== entry.id) : [...favorites, entry.id];
-    saveLibrary();
+    toggleFavorite(entry.id);
     renderGroups();
     renderDetail();
   });
@@ -459,6 +593,14 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
     const scope = signedIn ? `flash.android.library/${endpoint}/${accountEmail}` : undefined;
     if (scope !== libraryKey) {
       libraryKey = scope;
+      toggleSearch(false);
+      if (avatarPicker.open) avatarPicker.close();
+      animal = scope && readList(scope + '/avatar')[0];
+      if (scope && !animalNames.has(animal)) {
+        animal = randomAnimal();
+        saveList(scope + '/avatar', [animal]);
+      }
+      displayAnimal();
       favorites = readList(scope && scope + '/favorites');
       recent = readList(scope && scope + '/recent');
       deviceView = 'available';
@@ -486,7 +628,7 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
   tools.hidden = true;
   tools.setAttribute('role', 'toolbar');
   tools.setAttribute('aria-label', '远控工具');
-  tools.innerHTML = '<button type="button" id="android-remote-options" aria-controls="android-remote-drawer" aria-expanded="false"><i class="icon icon-sliders" aria-hidden="true"></i>操作</button>';
+  tools.innerHTML = '<button type="button" id="android-remote-options" aria-controls="android-remote-drawer" aria-expanded="false"><i class="icon icon-sliders" aria-hidden="true"></i>控制中心</button>';
   const toolHandle = document.createElement('button');
   toolHandle.type = 'button';
   toolHandle.className = 'android-tools-handle';
@@ -505,7 +647,7 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
       <button id="android-picture-in-picture" type="button">小窗观看 <i class="icon icon-windows" aria-hidden="true"></i></button>
     </div>
     <details class="android-drawer-group" open>
-      <summary>操作方式</summary>
+      <summary data-icon="input">操作方式</summary>
       <div class="android-input-modes" role="group" aria-label="鼠标模式">
         <button id="android-touch-mode" type="button" aria-pressed="true">屏幕触控</button>
         <button id="android-pointer-mode" type="button" aria-pressed="false">鼠标指针</button>
@@ -522,16 +664,16 @@ globalThis.FlashAndroid = Object.freeze({ setup: function setupAndroid({ account
       <button id="android-key-mapping" type="button" aria-pressed="false">按键映射 <span class="android-toggle" aria-hidden="true"></span></button>
       <button id="android-edit-key-mapping" type="button">编辑映射 <i class="icon icon-chevron" aria-hidden="true"></i></button>
     </details>
-    <details class="android-drawer-group" id="android-viewer-display"><summary>显示</summary>
+    <details class="android-drawer-group" id="android-viewer-display"><summary data-icon="display">显示</summary>
       <button type="button" data-remote-shortcut="newDesktop">新建虚拟桌面</button>
       <label class="android-display-label">画面缩放 <select id="android-remote-scale">
         <option value="fit">自适应</option><option value="fill">填满画面</option><option value="actual">实际大小 1:1</option>
       </select></label>
     </details>
-    <details class="android-drawer-group" id="android-viewer-safety"><summary>安全与权限</summary>
+    <details class="android-drawer-group" id="android-viewer-safety"><summary data-icon="shield">安全与权限</summary>
       <p id="android-session-security"></p>
     </details>
-    <details class="android-drawer-group"><summary>系统快捷操作</summary>
+    <details class="android-drawer-group"><summary data-icon="shortcut">系统快捷操作</summary>
       <button type="button" data-remote-shortcut="desktop">显示桌面</button>
       <button type="button" data-remote-shortcut="windows">显示所有窗口</button>
     </details>`;

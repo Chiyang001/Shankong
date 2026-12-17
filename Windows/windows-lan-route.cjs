@@ -4,6 +4,7 @@ const { BlockList, isIP } = require('node:net');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { join } = require('node:path');
+const { win7, systemInfo } = require('./windows-win7.cjs');
 const run = promisify(execFile);
 let cached, expires = 0;
 
@@ -11,9 +12,10 @@ async function physicalNetworks() {
   if (cached && Date.now() < expires) return cached;
   expires = Date.now() + 15000;
   const script = "$ErrorActionPreference='Stop';$indices=@((Get-NetAdapter -Physical | Where-Object Status -eq Up).ifIndex);@((Get-NetIPAddress)|Where-Object {$indices -contains $_.InterfaceIndex -and $_.AddressState -eq 'Preferred' -and $_.PrefixLength -gt 0}|Select-Object IPAddress,PrefixLength,InterfaceIndex)|ConvertTo-Json -Compress";
-  cached = run(join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-    ['-NoProfile','-NonInteractive','-Command',script], { windowsHide: true, timeout: 4000 }).then(({ stdout }) => {
-    return [].concat(JSON.parse(stdout || '[]')).flatMap(({ IPAddress, PrefixLength, InterfaceIndex }) => {
+  const rows = win7 ? systemInfo('networks') : run(join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+    ['-NoProfile','-NonInteractive','-Command',script], { windowsHide: true, timeout: 4000 }).then(({ stdout }) => JSON.parse(stdout || '[]'));
+  cached = rows.then(result => {
+    return [].concat(result).flatMap(({ IPAddress, PrefixLength, InterfaceIndex }) => {
       const address = IPAddress.split('%')[0];
       const family = isIP(address) === 4 ? 'ipv4' : 'ipv6';
       if (!isIP(address) || !PrefixLength) return [];

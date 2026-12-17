@@ -5,6 +5,7 @@ const { createHash } = require('node:crypto');
 const { cpus, release, totalmem } = require('node:os');
 const { join } = require('node:path');
 const { promisify } = require('node:util');
+const { win7, systemInfo } = require('./windows-win7.cjs');
 
 const inventoryScript = String.raw`
 $ErrorActionPreference = 'SilentlyContinue'
@@ -51,7 +52,7 @@ function createHostDetails(run = execute) {
 
   async function fetchInventory() {
     let raw;
-    try { raw = JSON.parse((await invoke(inventoryScript)).stdout.replace(/^\uFEFF/, '')) || {}; }
+    try { raw = win7 ? await systemInfo('details') : JSON.parse((await invoke(inventoryScript)).stdout.replace(/^\uFEFF/, '')) || {}; }
     catch { raw = {}; }
     const apps = new Map();
     for (const entry of Array.isArray(raw.apps) ? raw.apps : []) {

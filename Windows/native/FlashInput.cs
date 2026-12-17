@@ -122,7 +122,11 @@ internal static class FlashInput
         if (args.Length > 0 && long.TryParse(args[0], out handle)) sharingWindow = new IntPtr(handle);
         // This child receives commands only from the parent pipe. EOF also releases held inputs.
         if (!Console.IsInputRedirected || !Console.IsOutputRedirected) return 1;
+#if WIN7
+        SetProcessDPIAware();
+#else
         if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware();
+#endif
         Console.WriteLine("ready");
         Console.Out.Flush();
         uint clipboardSequence = GetClipboardSequenceNumber();

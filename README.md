@@ -1,51 +1,50 @@
 <p align="center"><img src="docs/assets/shankong-rounded.svg" width="88" height="88" alt="闪控 Logo"><img src="docs/assets/logo-divider.svg" width="32" height="88" alt="│"><a href="https://space.bilibili.com/404891612"><img src="docs/assets/developer-rounded.svg" width="88" height="88" alt="炽阳001开发者 Logo"></a></p>
 
 <h1 align="center">闪控 · Shankong</h1>
-<p align="center">在 Windows 与 Android 之间远程控制、共享屏幕和传输文件</p>
-<p align="center"><a href="https://github.com/Chiyang001/Shankong/releases/latest">下载安装</a> · <a href="#这次升级带来了什么">本次重大更新</a> · <a href="#技术报告与实测">技术报告</a> · <a href="Server/README.md">自建信令</a></p>
 
-闪控是一款开源远程协助工具。你可以从同账号的设备列表连接自己的电脑和手机，也可以用一次性邀请码为他人提供临时协助。画面和操作通过 WebRTC P2P 在设备之间传输。
+<p align="center">在电脑和手机之间远程控制、共享屏幕和传输文件</p>
+<p align="center"><a href="#下载安装">下载 v1.0.1</a> · <a href="#快速开始">快速开始</a> · <a href="更新说明.md">更新说明</a> · <a href="#技术报告与实测">技术报告</a> · <a href="Server/README.md">自建信令</a></p>
 
-## 这次升级带来了什么
-
-**1.0.0-PreUltra** 同步更新 Windows 与 Android 客户端。
-
-- **改进手机控制电脑时的指针反馈。** 手机画面显示被控 Windows 桌面自带的鼠标指针。新版双方连接时，点击和拖动使用独立输入通道，Android 在前台远控时请求 Wi-Fi 低延迟模式。
-- **优化远控时的画面更新。** 改进 Windows 屏幕采集、自动帧率调节和播放缓冲反馈，针对连续滚动和拖动优先保持更新连续。
-- **新增邮箱密码重置入口。** 忘记密码时可获取邮箱验证码并设置新密码。此功能需要信令服务同步支持。
-
-### PreUltra 主要功能
-
-- **让被控端实时看到批注。** 在两台新版 Windows 电脑之间远控时，从「控制中心 → 工具 → 画面批注」开始绘制，被控电脑会同步显示笔迹，鼠标可照常使用。清除批注或断开连接后，两边的笔迹一并消失。
-- **用电脑直接控制同账号的 Android 手机。** 点击设备预览即可发起连接。手机确认系统屏幕共享授权并开启「闪控远程触控」后，电脑可点按、长按、拖动和滚动。支持的 Android 版本还可接收键盘输入和回传应用播放声音。
-- **画质优先保持清晰，再随链路调节。** Windows 画质默认采用 1080p 分辨率上限，帧率和码率默认自动。分辨率设为自动时，可根据网络、采集和解码负载在 720p、1080p 与 4K 档位之间选择。新版也改进了拖动输入和画面缓冲。
-- **跨设备复制更自然。** 支持文字剪贴板同步。两台 Windows 电脑间复制文件时，接收端在粘贴后才开始传输，Windows 复制窗口显示进度、预计剩余时间和取消按钮。
-- **全屏远控与被控端更清爽。** Windows 顶栏重新组织桌面标签和控制中心，全屏时控制中心可自动收起。被控端主窗口收进托盘，可自定义隐私屏保背景、关闭实体显示器或调整会话提醒。
-
-代理、空闲断开、锁屏连接、手机操作面板及故障修复的完整说明见 [1.0.0-PreUltra 发布记录](https://github.com/Chiyang001/Shankong/releases/tag/v1.0.0-PreUltra)。
+闪控是一款开源远程协助工具。登录同一账号，即可从设备列表连接自己的电脑或手机。临时协助他人时，双方通过 8 位一次性邀请码建立连接，由共享方确认权限。画面和操作通过 WebRTC 在设备间点对点传输。
 
 ## 下载安装
 
-| 平台 | 下载 | 说明 |
-| --- | --- | --- |
-| Windows x64 | [安装版 EXE](https://github.com/Chiyang001/Shankong/releases/download/v1.0.0-PreUltra/Shankong-1.0.0-PreUltra-Windows-x64-Setup.exe) | Windows 10 或 11，内置虚拟显示驱动 |
-| Windows x64 | [便携版 ZIP](https://github.com/Chiyang001/Shankong/releases/download/v1.0.0-PreUltra/Shankong-1.0.0-PreUltra-Windows-x64-Portable.zip) | 完整解压后运行 `FlashRemote.exe` |
-| Windows ARM64 | [便携版 ZIP](https://github.com/Chiyang001/Shankong/releases/download/v1.0.0-PreUltra/Shankong-1.0.0-PreUltra-Windows-arm64-Portable.zip) | Windows ARM 设备 |
-| Android | [通用 APK](https://github.com/Chiyang001/Shankong/releases/download/v1.0.0-PreUltra/Shankong-1.0.0-PreUltra-Android-Universal.apk) | Android 8.0 及以上，可覆盖安装原签名版本 |
+大多数 Windows 10 和 11 电脑请选择 **x64 安装版**。安卓手机请选择 **通用 APK**。从 1.0.0-PreUltra 升级时，请先手动安装一次 1.0.1。
 
-可使用 [SHA256SUMS.txt](https://github.com/Chiyang001/Shankong/releases/download/v1.0.0-PreUltra/SHA256SUMS.txt) 验证下载文件。
+| 平台 | 下载 | 适用场景 |
+| --- | --- | --- |
+| Windows 10 / 11 x64 | [安装版 EXE](https://github.com/Chiyang001/Shankong/releases/download/v1.0.1/Shankong-1.0.1-Windows-x64-Setup.exe) | 含虚拟显示驱动，支持虚拟屏和超级屏 |
+| Windows 10 / 11 x64 | [便携版 ZIP](https://github.com/Chiyang001/Shankong/releases/download/v1.0.1/Shankong-1.0.1-Windows-x64-Portable.zip) | 完整解压后运行 `FlashRemote.exe` |
+| Windows ARM64 | [便携版 ZIP](https://github.com/Chiyang001/Shankong/releases/download/v1.0.1/Shankong-1.0.1-Windows-arm64-Portable.zip) | ARM 架构电脑 |
+| Android 8.0 及以上 | [通用 APK](https://github.com/Chiyang001/Shankong/releases/download/v1.0.1/Shankong-1.0.1-Android-Universal.apk) | 可覆盖安装同签名的正式版 |
+| Windows 7 SP1 64 位 | [兼容安装版 EXE](https://github.com/Chiyang001/Shankong/releases/download/v1.0.1/Shankong-1.0.1-Windows-Win7-x64-Setup.exe) | 需要 .NET Framework 4.8 |
+| Windows 7 SP1 32 位 | [兼容安装版 EXE](https://github.com/Chiyang001/Shankong/releases/download/v1.0.1/Shankong-1.0.1-Windows-Win7-x86-Setup.exe) | 需要 .NET Framework 4.8 |
+
+[全部发布文件](https://github.com/Chiyang001/Shankong/releases/tag/v1.0.1) · [SHA-256 校验清单](https://github.com/Chiyang001/Shankong/releases/download/v1.0.1/SHA256SUMS.txt)
+
+Win7 兼容版使用已停止维护的 Electron 22，建议只连接可信设备。虚拟显示、隐私屏保和远程终端等功能仅在常规版提供。详见 [Windows 兼容说明](Windows/README.md)。
+
+## 1.0.1 新变化
+
+- **设备与协助分开。** 首页可以搜索、收藏设备，在卡片和紧凑列表之间切换。临时协助有独立入口。
+- **两端共用蓝色主题和新版图标。** Windows 将标题栏与导航合并，Android 使用底部导航。两端都能从 12 款动物头像中选择或随机更换。
+- **远控操作更集中。** Windows 控制中心整合画质、声音和窗口设置，修复全屏与截图快捷键。Windows 被控时默认使用 DXGI 桌面复制，保留共享状态和断开入口。
+- **更新由你确认。** 两端启动时检查 GitHub Release，确认后再下载和校验。可勾选「不再提醒」，或在「设置 → 关于」手动检查。Android 由系统安装器确认安装。
+
+<p align="center"><img src="docs/assets/release-desktop.png" alt="Windows 设备首页，支持搜索、切换视图和立即连接" width="920"></p>
+<p align="center"><img src="docs/assets/release-mobile.png" alt="Android 设备列表" width="29%"> <img src="docs/assets/release-assist.png" alt="Android 邀请码协助" width="29%"> <img src="docs/assets/release-avatars.png" alt="Android 头像库" width="29%"></p>
 
 ## 快速开始
 
-1. 在两端安装并打开闪控。连接自己的设备时，两端登录同一账号，在主控端点击在线设备的屏幕预览。
-2. 临时协助时，在被控端生成邀请码，由主控端输入邀请码，被控端确认观看或控制权限。
-3. 当 Android 手机作为被控端时，让手机上的闪控保持在前台，并确认 Android 系统屏幕共享授权。需要控制手机时，在系统无障碍设置启用「闪控远程触控」。
+1. 在两端安装并打开闪控。连接自己的设备时，在两端登录同一账号，找到在线设备并选择「立即连接」。
+2. 临时协助时，在共享端打开「远程协助」并生成邀请码。对方输入邀请码后，由共享端确认观看或控制权限。
+3. 共享 Android 屏幕时，让闪控保持在前台并确认系统授权。需要允许远程操作手机时，在系统无障碍设置中启用「闪控远程触控」。
 
 使用自建服务时，双方需要在设置中填写同一个 WSS 信令地址。
 
 ## 技术报告与实测
 
-报告在同一对 Windows 笔记本上对照了 **网易 UU 远程、ToDesk 和贝锐向日葵**，记录了开窗、拖动、关窗和持续运动的可见反馈，并附有测试截图、个人免费档位对照和参考链接。
+以下数据来自此前版本的测试。报告在同一对 Windows 笔记本上对照了 **网易 UU 远程、ToDesk 和贝锐向日葵**，记录了开窗、拖动、关窗和持续运动的可见反馈，并附有测试截图、个人免费档位对照和参考链接。
 
 | 报告 | PDF | Word |
 | --- | --- | --- |

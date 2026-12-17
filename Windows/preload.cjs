@@ -1,8 +1,10 @@
 'use strict';
 
 const { contextBridge, ipcRenderer, sharedTexture } = require('electron');
+const win7 = process.versions.electron.startsWith('22.');
 
-const gpuCapture = typeof sharedTexture?.setSharedTextureReceiver === 'function';
+const gpuCapture = process.argv?.includes('--use-wgc-capture') &&
+  typeof sharedTexture?.setSharedTextureReceiver === 'function';
 if (gpuCapture) sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture: texture }, token) => {
   let frame;
   try {
@@ -18,7 +20,7 @@ if (gpuCapture) sharedTexture.setSharedTextureReceiver(async ({ importedSharedTe
 
 contextBridge.exposeInMainWorld('flashNative', {
   platform: 'windows',
-  startHevc: (...args) => ipcRenderer.invoke('hevc:start', ...args),
+  startHevc: win7 ? undefined : (...args) => ipcRenderer.invoke('hevc:start', ...args),
   encodeHevc: (id, pixels) => ipcRenderer.invoke('hevc:frame', id, pixels),
   onHevcEncoded(callback) {
     const listener = (_event, id, unit) => callback(id, unit);
@@ -37,17 +39,26 @@ contextBridge.exposeInMainWorld('flashNative', {
   onWindowCloseRequest: callback => ipcRenderer.on('window:close-request', () => callback()),
   respondToWindowClose: accepted => ipcRenderer.send('window:close-response', accepted === true),
   onViewerKey: callback => ipcRenderer.on('viewer:key', (_event, action, code) => callback(action, code)),
-  capabilities: Object.freeze({ host: true, cameraCapture: true, keyboard: true, touch: true }),
-  virtualDesktop: (action, index, revision) => ipcRenderer.invoke('capture:virtual-desktop', action, index, revision),
+  capabilities: Object.freeze({ host: true, cameraCapture: true, keyboard: true, touch: !win7, terminal: !win7 }),
+  virtualDesktop: win7 ? undefined : (action, index, revision) => ipcRenderer.invoke('capture:virtual-desktop', action, index, revision),
   getPreferences: () => ipcRenderer.invoke('preferences:get'),
   deviceIdentity: (scope, candidate, replaceId) => ipcRenderer.invoke('device:identity', scope, candidate, replaceId),
   localPreview: () => ipcRenderer.invoke('device:local-preview'),
-  screenMode: mode => ipcRenderer.invoke('capture:screen-mode', mode),
+  screenMode: win7 ? undefined : mode => ipcRenderer.invoke('capture:screen-mode', mode),
   getVersion: () => ipcRenderer.invoke('app:version'),
+  checkUpdates: () => ipcRenderer.invoke('updates:check'),
+  installUpdate: version => {
+    if (!navigator.userActivation?.isActive) throw new Error('请在本机操作。');
+    return ipcRenderer.invoke('updates:install', version);
+  },
+  cancelUpdate: () => ipcRenderer.send('updates:cancel'),
+  onUpdateProgress(callback) {
+    ipcRenderer.on('updates:progress', (_event, source, percent, bytes) => callback(source, percent, bytes));
+  },
   getDefaultServer: () => ipcRenderer.invoke('app:signal-url'),
   getLocalDeviceName: () => ipcRenderer.invoke('device:local-name'),
   getDeviceDetails: () => ipcRenderer.invoke('device:details'),
-  launchRemoteApp: (id) => ipcRenderer.invoke('capture:launch-app', id),
+  launchRemoteApp: win7 ? undefined : (id) => ipcRenderer.invoke('capture:launch-app', id),
   setPreference: (key, value) => ipcRenderer.invoke('preferences:set', key, value),
   selectPrivacyBackground: reset => {
     if (!navigator.userActivation?.isActive) throw new Error('请在本机操作。');
@@ -66,7 +77,7 @@ contextBridge.exposeInMainWorld('flashNative', {
   finishReceive: id => ipcRenderer.invoke('file:finish', id),
   abortReceive: id => ipcRenderer.invoke('file:abort', id),
   selectFileForPeer: () => ipcRenderer.invoke('file:select-for-peer'),
-  openTerminal: (id, name, size) => ipcRenderer.invoke('terminal:open', id, name, size),
+  openTerminal: win7 ? undefined : (id, name, size) => ipcRenderer.invoke('terminal:open', id, name, size),
   writeTerminal: (id, text) => ipcRenderer.send('terminal:write', id, text),
   resizeTerminal: (id, cols, rows) => ipcRenderer.send('terminal:resize', id, cols, rows),
   closeTerminal: id => ipcRenderer.send('terminal:close', id),

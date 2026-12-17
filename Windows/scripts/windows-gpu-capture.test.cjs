@@ -6,6 +6,23 @@ const { PassThrough, Writable } = require('node:stream');
 const { test } = require('node:test');
 const childProcess = require('node:child_process');
 
+test('Windows selects desktop duplication by default even when shared textures are available', () => {
+  const preload = require('node:fs').readFileSync(require.resolve('../preload.cjs'), 'utf8');
+  for (const optIn of [false, true]) {
+    let bridge, registered = false;
+    require('node:vm').runInNewContext(preload, {
+      process: { versions: { electron: '45.4.1' }, argv: optIn ? ['--use-wgc-capture'] : [] },
+      require: () => ({
+        contextBridge: { exposeInMainWorld(_name, api) { bridge = api; } },
+        sharedTexture: { setSharedTextureReceiver() { registered = true; } },
+      }),
+    });
+    assert.equal(typeof bridge.compatibilityFrame, 'function');
+    assert.equal(Boolean(bridge.gpuFrame), optIn);
+    assert.equal(registered, optIn);
+  }
+});
+
 test('GPU capture leases survive closing and a stale track cannot replace the active reader', async t => {
   const workers = [];
   t.mock.method(childProcess, 'spawn', () => {

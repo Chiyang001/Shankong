@@ -13,11 +13,15 @@ const { hostname } = require('node:os');
 const { basename, join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { createHostDetails } = require('./windows-host-details.cjs');
+const { win7, registerClient } = require('./windows-win7.cjs');
+const { registerUpdates } = require('./windows-updates.cjs');
 const { createRemoteTools } = require('./windows-remote-tools.cjs');
 const { createScreenAnnotation } = require('./windows-screen-annotation.cjs');
 const { configureSignalingRoute, stunFallbackUrls } = require('./windows-signaling-route.cjs');
 
 const appUrl = 'flash://app/index.html';
+const previewAppId = 'Shankong.FlashRemote.Preview';
+if (!app.isPackaged) app.setAppUserModelId(previewAppId);
 const { lanPaths } = require('./windows-lan-route.cjs');
 const { remoteDesktopOffer, resolveRemoteDesktop, openRemoteDesktop } = require('./windows-remote-desktop.cjs');
 // ICE addresses are exchanged inside the authenticated, encrypted session.
@@ -32,6 +36,18 @@ const clientRoot = join(__dirname, 'client');
 const logo = join(clientRoot, 'logo.png');
 const hostDetails = createHostDetails();
 const windowBackground = () => nativeTheme.shouldUseDarkColors ? '#161616' : '#f7f7f7';
+// Keep the native caption buttons aligned with the renderer's header surface.
+function titleBarOverlay() {
+  const dark = nativeTheme.shouldUseDarkColors;
+  return { height: 52, color: dark ? '#1e2736' : '#ffffff', symbolColor: dark ? '#eef5ff' : '#253959' };
+}
+
+function syncWindowAppearance() {
+  if (!window || window.isDestroyed()) return;
+  window.setBackgroundColor(windowBackground());
+  window.setTitleBarOverlay(titleBarOverlay());
+}
+
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; " +
   "media-src 'self' blob:; connect-src wss: ws:; object-src 'none'; base-uri 'none'; form-action 'none'; " +
   "frame-src 'none'; frame-ancestors 'none'";
@@ -187,7 +203,10 @@ async function createVirtualDisplay(valid) {
 const { createScreenReader } = require('./windows-screen-reader.cjs');
 const { createHevcEncoder } = require('./windows-hevc.cjs');
 const { createGpuCapture } = require('./windows-gpu-capture.cjs');
-const gpuCapture = typeof sharedTexture?.importSharedTexture === 'function' &&
+// Prefer Desktop Duplication (FlashScreen, with GDI fallback). WGC adds a
+// system capture border, so only enable that backend on explicit opt-in.
+const gpuCapture = app.commandLine.hasSwitch('use-wgc-capture') &&
+  typeof sharedTexture?.importSharedTexture === 'function' &&
   typeof sharedTexture?.sendSharedTexture === 'function' ? createGpuCapture(sharedTexture, join(
     app.isPackaged ? process.resourcesPath : join(__dirname, 'native', 'bin', process.arch), 'FlashScreenGpu.exe')) : undefined;
 let hevcEncoder;
@@ -233,7 +252,7 @@ const startedAtLogin = process.argv.includes(loginArgument);
 let startInTray = startedAtLogin;
 const loginLauncher = join(process.resourcesPath, 'FlashLogin.exe');
 const loginLauncherOptions = app.isPackaged && existsSync(loginLauncher) ? { path: loginLauncher } : {};
-const loginItemOptions = { ...loginLauncherOptions, args: [loginArgument] };
+const loginItemOptions = { ...loginLauncherOptions, args: [loginArgument], ...(win7 ? { name: 'FlashRemoteWin7' } : {}) };
 const signalingConfigPath = join(__dirname, 'signaling-endpoint.json');
 const signalingConfig = app.isPackaged && existsSync(signalingConfigPath)
   ? JSON.parse(readFileSync(signalingConfigPath, 'utf8'))
@@ -251,7 +270,7 @@ const remoteTools = createRemoteTools({
   currentCapture: () => ({
     active: approved && lockEligible && powerMonitor.getSystemIdleState(1) !== 'locked',
     accountCapture,
-    canOpenTerminal: accountCapture && inputActive,
+    canOpenTerminal: !win7 && accountCapture && inputActive,
     generation,
   }),
   resetInput: () => { if (inputProcess?.stdin.writable) inputProcess.stdin.write('reset\n'); },
@@ -581,7 +600,8 @@ function inputHelperPath() {
 
 function windowHandle() {
   const bytes = window.getNativeWindowHandle();
-  return (bytes.length === 8 ? bytes.readBigUInt64LE() : bytes.readUInt32LE()).toString();
+  // IntPtr(long) on a 32-bit CLR requires a signed 32-bit value.
+  return (bytes.length === 8 ? bytes.readBigUInt64LE() : bytes.readInt32LE()).toString();
 }
 let viewerKeys;
 function stopViewerKeys() {
@@ -658,6 +678,7 @@ function inputCommand(event) {
   const location = point(event);
   if (!location) return null;
   if (['touchDown', 'touchMove', 'touchUp', 'touchCancel'].includes(event.action)) {
+    if (win7) return null;
     return Number.isInteger(event.contact) && event.contact >= 1 && event.contact <= 10 ?
       `${event.action} ${location} ${event.contact}` : null;
   }
@@ -799,6 +820,12 @@ function registerBridge() {
     } finally { reader.close(); }
   });
   ipcMain.handle('app:version', event => ownsEvent(event) ? app.getVersion() : undefined);
+  registerUpdates({
+    app, ipcMain, ownsEvent, win7,
+    canInstall: () => !quitting && !approved && !viewerScope && !captureGrant && !savingFile &&
+      !displayOperation && !displayCleanup && !changingPrivacyBackground && !closePromptPending,
+    helper: join(app.isPackaged ? process.resourcesPath : join(__dirname, 'native', 'bin'), 'FlashUpdate.exe'),
+  });
   ipcMain.handle('app:signal-url', event => ownsEvent(event) ? signalingConfig.url : undefined);
   ipcMain.handle('device:local-name', event => ownsEvent(event) ? hostname() : undefined);
   ipcMain.handle('device:details', event => {
@@ -870,6 +897,7 @@ function registerBridge() {
     if (error) throw new Error('无法打开崩溃日志目录。');
   });
   ipcMain.handle('preferences:set', (event, name, value) => {
+    if (win7 && name === 'privacyOnConnect') throw new Error('Windows 7 不支持隐私屏保。');
     if (name === 'closeAction' && ownsEvent(event) && closeActions.includes(value)) return updatePreference(name, value);
     if (!ownsEvent(event) || !['launchAtLogin', 'keepAwake', 'allowPower', 'lockAfterRemote', 'privacyOnConnect', 'showSessionPopup'].includes(name) || typeof value !== 'boolean') {
       throw new Error('无法保存设置。');
@@ -944,7 +972,7 @@ function registerBridge() {
   ipcMain.handle('appearance:apply', (event, theme) => {
     if (!ownsEvent(event) || !['system', 'light', 'dark'].includes(theme)) return;
     nativeTheme.themeSource = theme;
-    window.setBackgroundColor(windowBackground());
+    syncWindowAppearance();
   });
   ipcMain.handle('clipboard:write', (event, text) => {
     if (!ownsEvent(event) || typeof text !== 'string' || text.length > 512) throw new Error('无法复制邀请。');
@@ -1024,7 +1052,7 @@ function registerBridge() {
   });
   const canEncode = event => ownsEvent(event) && approved && lockEligible && powerMonitor.getSystemIdleState(1) !== 'locked';
   ipcMain.handle('hevc:start', (event, width, height, fps, bitrate, format, streamOutput) => {
-    if (!canEncode(event)) return null;
+    if (win7 || !canEncode(event)) return null;
     stopHevcEncoder();
     const helper = join(app.isPackaged ? process.resourcesPath : join(__dirname, 'native', 'bin', process.arch), 'FlashHevc.exe');
     const id = randomUUID();
@@ -1104,9 +1132,9 @@ function registerBridge() {
     return data.byteLength === width * height * 3 / 2 ? { data, width, height, accelerated: packet.accelerated } : null;
   });
   ipcMain.handle('capture:privacy-state', event => ownsEvent(event) && approved && accountCapture && curtains.size > 0);
-  ipcMain.handle('capture:annotation-supported', event => ownsEvent(event) && approved && inputActive && screenAnnotation.supported);
+  ipcMain.handle('capture:annotation-supported', event => !win7 && ownsEvent(event) && approved && inputActive && screenAnnotation.supported);
   ipcMain.on('capture:annotation', (event, packet) => {
-    if (!ownsEvent(event) || !approved || !inputActive) return;
+    if (win7 || !ownsEvent(event) || !approved || !inputActive) return;
     if (packet?.action === 'clear') { screenAnnotation.clear(); return; }
     if (!lockEligible || hostViewOnly || desktopActionPending || curtains.size || displayId === virtualId ||
         topologyGuard?.kind === 'monitors-off' || remoteTools.promptOpen() ||
@@ -1152,6 +1180,7 @@ function registerBridge() {
     });
   });
   ipcMain.handle('capture:screen-mode', async (event, mode) => {
+    if (win7) return { ok: false };
     const epoch = generation;
     const valid = () => ownsEvent(event) && generation === epoch && approved && accountCapture && lockEligible && inputActive &&
       powerMonitor.getSystemIdleState(1) !== 'locked';
@@ -1275,6 +1304,7 @@ function registerBridge() {
   });
 
   ipcMain.handle('capture:virtual-desktop', (event, action, index, revision) => {
+    if (win7) return null;
     const needsIndex = action === 'switch' || action === 'close';
     if (!ownsEvent(event) || !approved || !inputActive || !inputProcess?.stdin.writable || desktopActionPending ||
         remoteTools.promptOpen() || powerMonitor.getSystemIdleState(1) === 'locked' ||
@@ -1342,12 +1372,15 @@ function openWindow() {
     height: 770,
     minWidth: 580,
     minHeight: 530,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: titleBarOverlay(),
     autoHideMenuBar: true,
-    show: !startInTray,
+    show: false,
     backgroundColor: windowBackground(),
     webPreferences: {
       backgroundThrottling: false,
       preload: join(__dirname, 'preload.cjs'),
+      additionalArguments: gpuCapture ? ['--use-wgc-capture'] : [],
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -1356,10 +1389,20 @@ function openWindow() {
     },
   });
 
+  // The development host's executable metadata otherwise appears in the taskbar menu.
+  if (!app.isPackaged) window.setAppDetails({
+    appId: previewAppId,
+    appIconPath: join(__dirname, 'Logo', 'FlashRemote.ico'),
+    relaunchCommand: `"${process.execPath}" "${app.getAppPath()}"`,
+    relaunchDisplayName: '闪控',
+  });
+  if (!startInTray) window.show();
+
   // Let ICE try local interfaces even when a VPN owns the system's default route.
   window.webContents.setWebRTCIPHandlingPolicy('default');
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url === 'https://space.bilibili.com/404891612' || url === 'https://github.com/Chiyang001?tab=repositories')
+    if (url === 'https://space.bilibili.com/404891612' || url === 'https://github.com/Chiyang001?tab=repositories' ||
+        url === 'https://github.com/Chiyang001/Shankong/releases')
       void shell.openExternal(url).catch(() => {});
     return { action: 'deny' };
   });
@@ -1376,8 +1419,8 @@ function openWindow() {
     stopViewerKeys();
     stopCapture();
   });
-  window.webContents.on('did-start-navigation', (details) => {
-    if (details.isMainFrame && !details.isSameDocument) {
+  window.webContents.on('did-start-navigation', (details, _url, inPlace, mainFrame) => {
+    if ((details.isMainFrame ?? mainFrame) && !(details.isSameDocument ?? inPlace)) {
       closePromptPending = false;
       clearViewerSession();
       stopCapture();
@@ -1439,7 +1482,7 @@ app.on('child-process-gone', (_event, details) => {
 
 if (primaryInstance) app.whenReady().then(async () => {
   // The same Run entry may already point to the launcher or directly to the app.
-  if (app.isPackaged && !app.getLoginItemSettings(loginItemOptions).openAtLogin) {
+  if (!win7 && app.isPackaged && !app.getLoginItemSettings(loginItemOptions).openAtLogin) {
     const legacyOptions = loginLauncherOptions.path ? [loginLauncherOptions, {}] : [{}];
     for (const options of legacyOptions) {
       const previous = app.getLoginItemSettings(options);
@@ -1456,6 +1499,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (closeActions.includes(saved.closeAction)) preferences.closeAction = saved.closeAction;
     else if (saved.closeAction === undefined && saved.closeToTray === true) preferences.closeAction = 'tray';
     for (const option of ['keepAwake', 'allowPower', 'lockAfterRemote', 'privacyOnConnect', 'showSessionPopup']) {
+      if (win7 && option === 'privacyOnConnect') continue;
       if (typeof saved[option] === 'boolean') preferences[option] = saved[option];
     }
     if (typeof saved.downloadDirectory === 'string') preferences.downloadDirectory = saved.downloadDirectory;
@@ -1476,17 +1520,11 @@ if (primaryInstance) app.whenReady().then(async () => {
     await applyNetworkProxy('').catch(() => {});
   }
   applyKeepAwake();
-  nativeTheme.on('updated', () => {
-    if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground());
-  });
-  protocol.registerSource('flash', {
-    routes: [{
-      match: { host: 'app' },
-      source: {
-        type: 'directory', root: clientRoot,
-        headers: { 'Content-Security-Policy': csp, 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' },
-      },
-    }],
+  nativeTheme.on('updated', syncWindowAppearance);
+  const headers = { 'Content-Security-Policy': csp, 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
+  if (win7) registerClient(protocol, clientRoot, headers);
+  else protocol.registerSource('flash', {
+    routes: [{ match: { host: 'app' }, source: { type: 'directory', root: clientRoot, headers } }],
   });
   const permits = (contents, permission, requestingOrigin, details) =>
     contents === window?.webContents && isAppOrigin(requestingOrigin) && details.isMainFrame && appPermissions.has(permission);

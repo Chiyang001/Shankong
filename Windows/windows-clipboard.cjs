@@ -347,8 +347,11 @@ function register({ ipcMain, executable, cacheRoot, ownsEvent, getScope, viewerF
       else if (kind === 'manifest') batch.manifest = { bytes: Buffer.alloc(size), fileBytes, token: deferredToken };
       else {
         await mkdir(cache, { recursive: true });
-        const space = await statfs(cache, { bigint: true }).catch(() => null);
-        if (space && space.bavail * space.bsize < BigInt(size)) throw new Error('缓存磁盘剩余空间不足。');
+        const available = statfs
+          ? await statfs(cache, { bigint: true }).then(space => space.bavail * space.bsize).catch(() => null)
+          : (await require('./windows-win7.cjs').systemInfo('drives').catch(() => []))
+            .find(drive => drive.name === cache.slice(0, 2).toUpperCase())?.free;
+        if (available != null && available < BigInt(size)) throw new Error('缓存磁盘剩余空间不足。');
         batch.dir = clip?.dir ?? await mkdtemp(join(cache, 'batch-'));
         sweepCache();
         isActive();

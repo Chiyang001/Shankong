@@ -642,15 +642,31 @@
     return control;
   }
 
-  function drawerGroup(drawer, title, before = null) {
+  const drawerIcons = {
+    input: 'M12 2a7 7 0 0 0-7 7v6a7 7 0 0 0 14 0V9a7 7 0 0 0-7-7Zm0 4v4',
+    display: 'M4 3h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2ZM12 17v4m-4 0h8',
+    shield: 'M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM8 12l3 3 5-6',
+    shortcut: 'M14 2 4 14h7l-1 8 10-12h-7Z',
+    quality: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 3 3 5-6 5 6M8 8h.1',
+    sound: 'M3 9h4l5-5v16l-5-5H3ZM16 8q4 4 0 8m3-11q6 7 0 14',
+    tools: 'M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3Zm11 0h7v7h-7Z',
+    power: 'M12 2v10M6 5a9 9 0 1 0 12 0',
+  };
+
+  function drawerGroup(drawer, title, icon, before = null) {
     const group = create('details', '', 'android-drawer-group');
-    group.append(create('summary', title));
+    const summary = create('summary', title);
+    summary.dataset.icon = icon;
+    group.append(summary);
     drawer.insertBefore(group, before);
     return group;
   }
 
   function animateDrawerGroup(group) {
     const summary = group.querySelector('summary');
+    const path = drawerIcons[summary.dataset.icon];
+    if (path) summary.insertAdjacentHTML('afterbegin',
+      `<svg class="line-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`);
     const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
     let animation;
     summary.addEventListener('click', event => {
@@ -721,7 +737,7 @@
     }
     drawerNote(display, 'android-display-note');
 
-    const quality = drawerGroup(drawer, '画质', general.nextElementSibling);
+    const quality = drawerGroup(drawer, '画质', 'quality', general.nextElementSibling);
     const resolution = setting(quality, 'android-remote-resolution', '分辨率上限');
     const fps = setting(quality, 'android-remote-fps', '帧率上限');
     const bitrate = setting(quality, 'android-remote-bitrate', '码率上限');
@@ -740,7 +756,7 @@
     });
     drawerNote(quality, 'android-video-settings');
 
-    const sound = drawerGroup(drawer, '声音');
+    const sound = drawerGroup(drawer, '声音', 'sound');
     const volume = setting(sound, 'android-remote-volume', '播放音量', 'input');
     volume.type = 'range';
     volume.min = '0';
@@ -774,7 +790,7 @@
     preview.id = 'android-remember-preview';
     safety.append(privacy, monitorPrivacy, preview);
 
-    const more = drawerGroup(drawer, '工具');
+    const more = drawerGroup(drawer, '工具', 'tools');
     const capture = button('保存截图', null, '');
     const record = button('录制远程画面', null, '');
     const annotate = drawerToggle('画面批注');
@@ -799,7 +815,7 @@
         more.append(clipboard);
       }
     }
-    const power = drawerGroup(drawer, '电源');
+    const power = drawerGroup(drawer, '电源', 'power');
     power.id = 'android-viewer-power';
     power.append(button('重启被控电脑', () => openRemotePower('restart'), ''), button('关闭被控电脑', () => openRemotePower('shutdown'), ''));
     drawer.querySelectorAll('details.android-drawer-group').forEach(animateDrawerGroup);

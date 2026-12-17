@@ -4,6 +4,7 @@ const { spawn } = require('node:child_process');
 const { open, realpath, readdir, lstat, statfs } = require('node:fs/promises');
 const { basename, join, relative, isAbsolute, sep } = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
+const { win7, systemInfo } = require('./windows-win7.cjs');
 
 const { randomUUID } = require('node:crypto');
 const MAX_TERMINALS = 1;
@@ -91,7 +92,7 @@ function createRemoteTools({ app, dialog, ipcMain, getWindow, ownsEvent, current
       if (!Array.isArray(parts) || !Number.isSafeInteger(page) || page < 0) throw new Error('目录不可用。');
       let items;
       if (!parts.length) {
-        const drives = await Promise.all(Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ', async letter => {
+        const drives = win7 ? await systemInfo('drives').catch(() => []) : await Promise.all(Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ', async letter => {
           const name = letter + ':';
           try {
             const info = await statfs(name + sep);

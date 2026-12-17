@@ -1,6 +1,7 @@
 'use strict';
 
-const { open, link, unlink, copyFile, constants } = require('node:fs/promises');
+const { open, link, unlink, copyFile } = require('node:fs/promises');
+const { constants } = require('node:fs');
 const { basename, extname, join } = require('node:path');
 const { randomUUID } = require('node:crypto');
 

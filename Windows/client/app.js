@@ -363,7 +363,7 @@
         desktop?.syncScreenModes();
         const text = type === 'interrupted' ? '网络波动，正在恢复 P2P 连接…' : '正在尝试 P2P 直连…';
         $('route-label').dataset.connected = 'false';
-        if (type === 'route' || !desktop) $('route-label').textContent = text;
+        $('route-label').textContent = desktop ? (type === 'route' ? '正在连接' : '正在重连') : text;
         if (type === 'route') {
           clearPicture();
           stageMessage.textContent = text;

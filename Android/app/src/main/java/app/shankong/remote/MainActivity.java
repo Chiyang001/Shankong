@@ -63,12 +63,13 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
     private static final int MAX_BRIDGE_MESSAGE = 8192;
     private static final int MAX_CLIPBOARD_TEXT = 8192;
     private static final int MAX_FILE_MESSAGE = DocumentTransfer.CHUNK_SIZE * 4 / 3 + 256;
-    private static final int HOME_BACKGROUND = Color.rgb(247, 247, 247);
-    private static final int DARK_HOME_BACKGROUND = Color.rgb(19, 19, 19);
-    private static final int VIEWER_BACKGROUND = Color.rgb(23, 23, 23);
+    private static final int HOME_BACKGROUND = Color.rgb(243, 246, 252);
+    private static final int DARK_HOME_BACKGROUND = Color.rgb(18, 26, 40);
+    private static final int VIEWER_BACKGROUND = Color.rgb(11, 19, 33);
     private static final String APPEARANCE_KEY = "appearance_mode";
     private static final String PROXY_KEY = "network_proxy";
     private static final int CAPTURE_PERMISSION = 9201;
+    private final AndroidUpdates updates = new AndroidUpdates(this);
     private static final int PLAYBACK_AUDIO_PERMISSION = 9202;
 
     private FrameLayout content;
@@ -167,7 +168,8 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
                 if (request.isForMainFrame() && request.hasGesture() &&
-                        ("https://space.bilibili.com/404891612".equals(url) || "https://github.com/Chiyang001?tab=repositories".equals(url))) {
+                        ("https://space.bilibili.com/404891612".equals(url) || "https://github.com/Chiyang001?tab=repositories".equals(url)
+                        || "https://github.com/Chiyang001/Shankong/releases".equals(url))) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW, request.getUrl())); }
                     catch (android.content.ActivityNotFoundException ignored) { android.widget.Toast.makeText(MainActivity.this, "设备上没有可打开链接的应用", android.widget.Toast.LENGTH_SHORT).show(); }
                 }
@@ -389,6 +391,19 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
             case "getVersion":
                 respond(id, BuildConfig.VERSION_NAME, null);
                 break;
+            case "checkUpdate":
+                updates.check(id, getPreferences(MODE_PRIVATE).getString(PROXY_KEY, ""));
+                break;
+            case "downloadUpdate":
+                updates.download(id, message.optString("version"), getPreferences(MODE_PRIVATE).getString(PROXY_KEY, ""));
+                break;
+            case "installUpdate":
+                updates.install(id, false);
+                break;
+            case "cancelUpdate":
+                updates.cancel();
+                respond(id, true, null);
+                break;
             case "getDefaultServer":
                 respond(id, BuildConfig.SIGNAL_URL, null);
                 break;
@@ -432,6 +447,10 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == AndroidUpdates.INSTALL_ACCESS) {
+            updates.permissionResult();
+            return;
+        }
         if (request == CAPTURE_PERMISSION) {
             awaitingCaptureConsent = false;
             if (capture == null || capture.stopped) return;
@@ -944,7 +963,21 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
         }
     }
 
-    private void respond(long id, Object value, String error) {
+    boolean isRemoteBusy() {
+        return capture != null || viewing || terminalOpen || awaitingCaptureConsent;
+    }
+
+    boolean canUpdate() { return hasWindowFocus() && !isRemoteBusy(); }
+
+    void updateProgress(String source, long bytes, long total) {
+        JSONObject message = event("update-progress");
+        put(message, "source", source);
+        put(message, "bytes", bytes);
+        put(message, "total", total);
+        post(message);
+    }
+
+    void respond(long id, Object value, String error) {
         if (id <= 0) return;
         JSONObject response = event("reply");
         put(response, "id", id);
@@ -1012,6 +1045,7 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
 
     @Override
     protected void onDestroy() {
+        updates.close();
         setViewerClipboard(false, false);
         stopCapture();
         if (files != null) files.close();

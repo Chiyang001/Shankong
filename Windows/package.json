@@ -1,6 +1,6 @@
 {
   "name": "flash-remote-windows",
-  "version": "1.0.0-PreUltra",
+  "version": "1.0.1",
   "private": true,
   "description": "闪控 Windows 客户端",
   "main": "main.cjs",
@@ -13,6 +13,7 @@
     "package": "npm run build:native && node scripts/package.cjs x64",
     "package:installer": "npm run build:native && node scripts/package.cjs x64 --installer",
     "package:arm64": "npm run build:native && node scripts/package.cjs arm64",
+    "package:win7": "node scripts/build-native.cjs --win7 && node scripts/package.cjs x64 --win7 --installer && node scripts/package.cjs ia32 --win7 --installer",
     "check": "node --check main.cjs && node --check windows-remote-tools.cjs && node --check windows-signaling-route.cjs && node --check preload.cjs && node --check remote-notice-preload.cjs && node --check scripts/build-native.cjs && node --check scripts/package.cjs && node --check client/crypto.js && node --check windows-hevc.cjs && node --check client/hevc.js && node --check client/session.js && node --check client/transfer.js && node --check client/terminal.js && node --check client/account.js && node --check client/desktop.js && node --check client/app.js && node --check client/remote-notice.js && npm run build:native"
   },
   "devDependencies": {

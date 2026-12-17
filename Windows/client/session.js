@@ -418,7 +418,7 @@
               remoteDesktop: this.pairing?.type === 'connect-device' && !this.startViewOnly && !this.deviceTool &&
                 typeof this.native.localRemoteDesktopTarget === 'function',
               files: !!globalThis.FlashFileTransfer && typeof this.native.saveFile === 'function',
-              terminal: !!globalThis.FlashRemoteTerminal && this.pairing?.type === 'connect-device' });
+              terminal: this.native.capabilities.terminal !== false && !!globalThis.FlashRemoteTerminal && this.pairing?.type === 'connect-device' });
           }
           return;
         }

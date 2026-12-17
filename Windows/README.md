@@ -4,6 +4,10 @@ Windows 客户端可以连接同账号的在线 Windows 电脑和 Android 手机
 
 开启「登录 Windows 时启动」后，闪控登录时在系统托盘运行。点击托盘图标或再次打开闪控即可显示主窗口。
 
+每次启动都会检查 [GitHub Releases](https://github.com/Chiyang001/Shankong/releases)。选择「立即更新」后，客户端会比较 GitHub 直连和镜像的实际速度，并发下载不同分段，遇到超时可换源重试。客户端会比对 GitHub 提供的文件大小和 SHA-256，校验通过后退出、安装并重新启动。远控期间不会自动退出。勾选「不再提醒」可关闭启动弹窗，在「设置 → 关于」仍可手动检查或恢复提醒。
+
+发布 Windows 安装包时，推荐使用 `Shankong-1.0.1-Windows-x64-Setup.exe`，Win7 兼容版使用 `Shankong-1.0.1-Windows-Win7-x64-Setup.exe` 和 `Shankong-1.0.1-Windows-Win7-x86-Setup.exe`，文件名中的版本号与 Release 标签去掉开头的 v 后一致。
+
 在「设置 → 安全」可以调整主控会话的无操作断开时间，以及被控时的右下角会话提醒。关闭提醒后，系统托盘仍显示会话状态并提供停止共享的入口。同账号远控时可在工具栏的「安全与权限」停用实体显示器，该功能需要被控电脑的 x64 虚拟显示驱动。
 
 HTTP 或 SOCKS5 代理可在「设置 → 网络」配置，用于登录与信令。「设置 → 常规」可在资源管理器打开崩溃日志目录。
@@ -41,13 +45,27 @@ x64 和 ARM64 便携目录分别生成在 `dist/FlashRemote-win32-x64` 和 `dist
 npm.cmd run package:installer
 ```
 
-安装程序生成在 `dist/闪控-1.0.0-PreUltra-x64-安装程序.exe`。打包时会校验驱动原包的 SHA-256。
+安装程序生成在 `dist/闪控-1.0.1-x64-安装程序.exe`。打包时会校验驱动原包的 SHA-256。
 
 构建时可用 `SHANKONG_SIGNAL_URL` 指定预设的 WSS 信令地址。`SHANKONG_SIGNAL_CONNECT_HOST` 可选，用于同一服务的直连地址，客户端仍按原 WSS 域名验证 TLS。源码构建默认由用户在客户端填写连接地址。
 
 无人值守安装可使用 `/S`。如无需创建快捷方式，可加上 `/NO_SHORTCUTS`。部署时以管理员身份运行，返回码 `3010` 表示安装完成并需要重启。
 
-## 兼容范围
+## Windows 7 SP1 单独打包
+
+在当前开发机上安装 Node.js 22.12 或更高版本、.NET Framework 4.8 和 NSIS 3.11 或更新版本，完成 `npm.cmd ci` 后执行下列命令。信令配置仍使用上文的环境变量。
+
+```powershell
+npm.cmd run package:win7
+```
+
+输出目录为 `dist/win7`，其中包含独立的 x64 和 x86 安装程序，以及各自的便携目录 `FlashRemote-win32-x64` 和 `FlashRemote-win32-ia32`。默认安装目录为 `%LOCALAPPDATA%\Programs\FlashRemoteWin7`，快捷方式为「闪控 Win7」。两个架构按目标系统选择其一。安装程序会检查系统版本和 [.NET Framework 4.8 运行时](https://dotnet.microsoft.com/zh-cn/download/dotnet-framework/net48)，便携版也需要该运行时。
+
+此构建单独使用 [Electron 22.3.27](https://releases.electronjs.org/release/v22.3.27)。可将 `WIN7_ELECTRON_ZIP_DIR` 指向存放官方 win32-x64 和 win32-ia32 压缩包的目录。构建脚本会核对 SHA-256。常规版继续使用项目锁定的 Electron 版本。
+
+Win7 作为被控端时使用 GDI 采集，支持鼠标和键盘。该版本不提供原生 HEVC 编码、GPU 纹理采集、触控注入、被控端实时批注、虚拟桌面管理、虚拟屏、超级屏、停用实体屏、隐私屏保、远程启动本机应用或远程终端。Electron 22 已结束安全维护，建议仅连接可信设备。Windows 10 和 11 请使用常规版。
+
+## 常规版兼容范围
 
 Windows 客户端面向 64 位 Windows 10 和 Windows 11，提供 x64 与 ARM64 便携构建。系统输入通过 `SendInput` 注入普通桌面应用。在同账号、同局域网且被控端已启用 Windows 远程桌面与网络级别身份验证的情况下，连接锁屏电脑时可自动打开 Windows 系统登录窗口。Windows 登录、UAC 安全桌面和高权限窗口遵循系统权限。
 

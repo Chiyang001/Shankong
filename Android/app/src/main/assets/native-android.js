@@ -23,6 +23,10 @@
 
   function receive(event) {
     const message = JSON.parse(event.data);
+    if (message.type === 'update-progress') {
+      window.dispatchEvent(new CustomEvent('flash-update-progress', { detail: message }));
+      return;
+    }
     if (message.type === 'capture-frame') {
       try { window.dispatchEvent(new CustomEvent('flash-frame', { detail: message })); }
       finally { send({ method: 'captureFrameAccepted', session: message.session }); }
@@ -211,6 +215,10 @@
       flipViewer: () => request('flipViewer'),
       deviceIdentity: (scope, candidate, replaceId) => request('deviceIdentity', { scope, candidate, replaceId }),
       getVersion: () => request('getVersion'),
+      checkUpdate: () => request('checkUpdate', {}, 0),
+      downloadUpdate: version => request('downloadUpdate', { version }, 0),
+      installUpdate: () => request('installUpdate', {}, 0),
+      cancelUpdate: () => request('cancelUpdate'),
       getDefaultServer: () => request('getDefaultServer'),
       getDeviceDetails: () => request('getDeviceDetails'),
       lanPaths: peers => request('lanPaths', { peers: Array.isArray(peers) ? peers.slice(0, 32) : [] }, 1200).catch(() => null),

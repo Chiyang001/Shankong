@@ -21,6 +21,7 @@ internal static class FlashScreen
     }
 
     [DllImport("user32")] private static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("user32")] private static extern bool SetProcessDPIAware();
     [DllImport("user32")] private static extern IntPtr GetDC(IntPtr window);
     [DllImport("user32")] private static extern int ReleaseDC(IntPtr window, IntPtr dc);
     [DllImport("gdi32")] private static extern IntPtr CreateCompatibleDC(IntPtr source);
@@ -40,7 +41,11 @@ internal static class FlashScreen
 
     private sealed class CaptureClock : IDisposable
     {
+#if WIN7
+        private readonly IntPtr timer = CreateWaitableTimerEx(IntPtr.Zero, null, 0, 0x00100002);
+#else
         private readonly IntPtr timer = CreateWaitableTimerEx(IntPtr.Zero, null, 2, 0x00100002);
+#endif
         private long due;
         private int rate;
 
@@ -275,7 +280,11 @@ internal static class FlashScreen
         bool includeCursor = args.Skip(6).Contains("cursor");
         bool raw = args.Skip(6).Contains("raw");
         if (raw && (((width | height) & 1) != 0 || width * height > 1920 * 1080)) return 1;
+#if WIN7
+        SetProcessDPIAware();
+#else
         SetProcessDpiAwarenessContext(new IntPtr(-4));
+#endif
         var screen = GetDC(IntPtr.Zero);
         var dc = CreateCompatibleDC(screen);
         var header = new BitmapHeader { Size = 40, Width = width, Height = -height, Planes = 1, BitCount = 32 };
@@ -294,7 +303,12 @@ internal static class FlashScreen
             using (var output = new BinaryWriter(Console.OpenStandardOutput()))
             using (var input = Console.OpenStandardInput())
             using (var clock = new CaptureClock())
+#if WIN7
+            // Windows 7 has no desktop duplication API. Capture GDI frames directly.
+            using (DesktopDuplication accelerated = null)
+#else
             using (var accelerated = pixels != null ? new DesktopDuplication(bounds) : null)
+#endif
             {
                 parameters.Param[0] = new EncoderParameter(Encoder.Quality, 72L);
                 Action<IntPtr, int, bool, FlashDxgi.Region> convert = (data, pitch, drawCursor, region) => {
