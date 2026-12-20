@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
 import android.accessibilityservice.InputMethod;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Path;
 import android.graphics.Point;
 import android.hardware.display.DisplayManager;
@@ -21,6 +22,7 @@ import android.view.inputmethod.SurroundingText;
 
 import androidx.annotation.RequiresApi;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayDeque;
@@ -47,6 +49,7 @@ public final class RemoteTouchService extends AccessibilityService {
     private boolean dispatching;
     private boolean keyboardEnabled;
     private long lastScroll;
+    private ScreenAnnotation annotation;
 
     static boolean isConnected() {
         return connected != null;
@@ -58,6 +61,28 @@ public final class RemoteTouchService extends AccessibilityService {
 
     static void resetInput() {
         if (connected != null) connected.clearGesture();
+    }
+
+    static void paintScreenAnnotation(String action, JSONArray points) {
+        if (connected == null) return;
+        Point size = connected.defaultDisplaySize();
+        if (size == null) return;
+        if (connected.annotation != null && !connected.annotation.matchesDisplay(size)) clearScreenAnnotation();
+        if (connected.annotation == null && "start".equals(action) && points != null) {
+            ScreenAnnotation overlay = new ScreenAnnotation(connected, size);
+            if (overlay.show()) connected.annotation = overlay;
+        }
+        if (connected.annotation != null) connected.annotation.paint(action, points);
+    }
+
+    static void clearScreenAnnotation() {
+        if (connected != null) connected.removeAnnotation();
+    }
+
+    private void removeAnnotation() {
+        if (annotation == null) return;
+        annotation.remove();
+        annotation = null;
     }
 
     static void enableKeyboard(boolean enabled) {
@@ -153,10 +178,18 @@ public final class RemoteTouchService extends AccessibilityService {
     @Override
     public void onInterrupt() {
         clearGesture();
+        removeAnnotation();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (annotation != null && !annotation.matchesDisplay(defaultDisplaySize())) removeAnnotation();
     }
 
     @Override
     public boolean onUnbind(Intent intent) {
+        removeAnnotation();
         if (connected == this) connected = null;
         touches.clear();
         keyboardEnabled = false;
@@ -165,6 +198,7 @@ public final class RemoteTouchService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        removeAnnotation();
         if (connected == this) connected = null;
         touches.clear();
         super.onDestroy();
@@ -174,6 +208,19 @@ public final class RemoteTouchService extends AccessibilityService {
         String action = event.optString("action");
         if ("reset".equals(action)) {
             clearGesture();
+            return;
+        }
+        if ("androidNavigation".equals(action)) {
+            int systemAction = switch (event.optString("target")) {
+                case "back" -> GLOBAL_ACTION_BACK;
+                case "home" -> GLOBAL_ACTION_HOME;
+                case "recents" -> GLOBAL_ACTION_RECENTS;
+                default -> 0;
+            };
+            if (systemAction != 0) {
+                clearGesture();
+                performGlobalAction(systemAction);
+            }
             return;
         }
         if ("text".equals(action) || "keyDown".equals(action)) {

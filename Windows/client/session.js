@@ -255,7 +255,7 @@
     return sdp.split('\n').filter(line => !line.startsWith('a=candidate:') || !isRelayCandidate(line)).join('\n');
   }
 
-  const pointerBarriers = new Set(['reset', 'down', 'up', 'tap', 'scroll']);
+  const pointerBarriers = new Set(['reset', 'down', 'up', 'tap', 'scroll', 'androidNavigation']);
   const cursorKeywords = new Set(['default', 'text', 'pointer', 'wait', 'progress', 'crosshair', 'help', 'move',
     'nwse-resize', 'nesw-resize', 'ew-resize', 'ns-resize', 'not-allowed']);
 
@@ -278,6 +278,9 @@
     if (!message || typeof message !== 'object') return null;
     const { action } = message;
     if (action === 'reset') return { action };
+    if (action === 'androidNavigation' && ['back', 'home', 'recents'].includes(message.target)) {
+      return { action, target: message.target };
+    }
     if (action === 'text' && typeof message.text === 'string' && message.text.length > 0 && message.text.length <= 256) return { action, text: message.text };
     if ((action === 'keyDown' || action === 'keyUp') && /^[A-Za-z0-9]{1,32}$/.test(message.code)) return { action, code: message.code };
     const { x, y, button, deltaX, deltaY } = message;
@@ -403,6 +406,7 @@
             } catch { /* The host can display a generic device label. */ }
             this.canReceiveHevc = await FlashHevc.canReceive();
             if (this.closed) return;
+            const supportsAudio = ['android', 'windows'].includes(this.native.platform);
             await this.send({ hevc: this.canReceiveHevc, type: 'knock', challenge: this.challenge, separateCursor: this.native.platform === 'windows',
               cursorShapes: this.native.platform === 'windows',
               mobileInput: this.native.platform === 'android',
@@ -413,8 +417,7 @@
               clipboardRich: !!this.native.clipboardSelection && !!globalThis.FlashClipboardBridge && this.native.capabilities.clipboardRich !== false,
               clipboardDeferred: typeof this.native.onClipboardVirtualPaste === 'function',
               clipboardFiles: this.native.capabilities.clipboardFiles !== false,
-              reconnect: true, fastPointer: true, audio: ['android', 'windows'].includes(this.native.platform),
-              androidPlaybackAudio: this.native.platform === 'windows',
+              reconnect: true, fastPointer: true, audio: supportsAudio, androidPlaybackAudio: supportsAudio,
               remoteDesktop: this.pairing?.type === 'connect-device' && !this.startViewOnly && !this.deviceTool &&
                 typeof this.native.localRemoteDesktopTarget === 'function',
               files: !!globalThis.FlashFileTransfer && typeof this.native.saveFile === 'function',
@@ -742,6 +745,7 @@
       const ready = await this.native.accessibilityReady().catch(() => false);
       if (this.closed) return;
       if (ready) return this.approve(true);
+      this.notify('touch-required');
       try { await this.send({ type: 'reject', challenge: this.challenge, touchRequired: true }); }
       finally { this.fail('请在系统无障碍设置中启用「闪控远程触控」，然后重新连接。'); }
     }
@@ -857,6 +861,8 @@
           automaticQuality: this.native.platform === 'windows',
           desktopLatency: this.desktopLatency,
           mode: this.captureMode, control: this.control, keyboard: this.control && this.native.capabilities.keyboard === true,
+          androidNavigation: this.control && this.native.platform === 'android',
+          formFactor: this.native.platform === 'android' ? this.native.formFactor : undefined,
           touch: this.control && this.native.capabilities.touch === true,
           timedTap: this.control && this.native.platform === 'windows' });
       } catch (error) {
@@ -913,7 +919,8 @@
         return;
       }
       if (this.role === 'controller') {
-        const androidControlRequest = this.native.platform === 'windows' && this.devicePlatform !== 'windows' &&
+        const supportsAndroid = ['android', 'windows'].includes(this.native.platform) && this.devicePlatform !== 'windows';
+        const androidControlRequest = supportsAndroid &&
           this.pairing?.type === 'connect-device' && !this.startViewOnly;
         const touchRequired = '请在被控手机上启用「闪控远程触控」，然后重新连接。';
         if (type === 'host-locked' && this.challenge && message.challenge === this.challenge &&
@@ -925,8 +932,7 @@
           return;
         }
         if (type === 'accept' && message.challenge === this.challenge && !this.captureMode && ['video', 'frames'].includes(message.mode)) {
-          const androidShare = message.platform === 'android' && message.mode === 'frames' &&
-            this.native.platform === 'windows' && this.devicePlatform !== 'windows';
+          const androidShare = supportsAndroid && message.platform === 'android' && message.mode === 'frames';
           const windowsShare = message.mode === 'video' && this.devicePlatform !== 'android' &&
             (!message.platform || message.platform === 'windows');
           if (!androidShare && !windowsShare) {
@@ -934,6 +940,7 @@
             return;
           }
           if (androidShare && androidControlRequest && message.control !== true) {
+            this.notify('touch-required');
             this.fail(touchRequired);
             return;
           }
@@ -942,9 +949,11 @@
           this.approvalTimer = setTimeout(() => this.fail(P2P_ERROR), DIRECT_TIMEOUT);
           this.captureMode = message.mode;
           this.control = message.control === true;
+          this.androidNavigation = androidShare && this.control && message.androidNavigation === true;
+          if (androidShare && ['phone', 'tablet'].includes(message.formFactor)) this.formFactor = message.formFactor;
           this.mobileInput = windowsShare && this.control && this.native.platform === 'android' && message.mobileInput === true;
           this.cursorShapes = windowsShare && this.control && this.native.platform === 'windows' && message.cursorShapes === true;
-          this.screenAnnotations = windowsShare && this.control && message.screenAnnotations === true;
+          this.screenAnnotations = this.control && message.screenAnnotations === true;
           this.desktopTabs = this.control && message.desktopTabs === true && ['android', 'windows'].includes(this.native.platform);
           this.keyboard = this.control && message.keyboard === true;
           this.touch = this.control && message.touch === true;
@@ -978,7 +987,10 @@
           return;
         }
         if (type === 'reject' && message.challenge === this.challenge) {
-          if (androidControlRequest && message.touchRequired === true) this.fail(touchRequired);
+          if (androidControlRequest && message.touchRequired === true) {
+            this.notify('touch-required');
+            this.fail(touchRequired);
+          }
           else if (message.captureFailed === true) this.fail('被控端未能启动屏幕共享。');
           else this.close('对方没有授权共享。');
           return;
@@ -1778,6 +1790,7 @@
     sendInput(input, batchedScroll = false) {
       const phase = this.phase;
       if (this.closed || this.role !== 'controller' || !this.control || !this.phase?.connected || this.displayPending || phase.desktopPending) return;
+      if (input.action === 'androidNavigation' && !this.androidNavigation) return;
       // Keep button and key transitions ordered on the same stream for the life of the connection.
       const channel = phase.inputLane ??= phase.inputChannel?.readyState === 'open' ? phase.inputChannel : phase.controlChannel;
       if (channel?.readyState !== 'open') return;
@@ -1925,13 +1938,19 @@
       catch { return false; }
     }
 
+    canSyncAnnotations() {
+      const phase = this.phase;
+      return !this.closed && this.role === 'controller' && this.control && this.screenAnnotations &&
+        phase?.connected && phase.controlChannel?.readyState === 'open' && !this.clipboardViewOnly &&
+        !this.displayPending && !phase.desktopPending && !this.privacyEnabled && !this.monitorsOff;
+    }
+
     sendScreenAnnotation(action, points) {
       const phase = this.phase;
       const channel = phase?.controlChannel;
       if (this.closed || this.role !== 'controller' || !this.control || !this.screenAnnotations ||
           !phase?.connected || channel?.readyState !== 'open') return false;
-      if (action !== 'clear' && (this.clipboardViewOnly || this.displayPending || phase.desktopPending ||
-          this.privacyEnabled || this.monitorsOff || channel.bufferedAmount >= 16384)) return false;
+      if (action !== 'clear' && (!this.canSyncAnnotations() || channel.bufferedAmount >= 16384)) return false;
       try {
         channel.send(JSON.stringify({ type: 'screen-annotation', action, display: this.displayIndex, points }));
         return true;
@@ -2471,7 +2490,8 @@
     receiveInput(phase, message) {
       if (this.role !== 'host' || !this.control || phase.desktopAction || (phase.switchingDisplay && !phase.refreshingSameDisplay)) return;
       const input = parseInput(message);
-      if (!input || ((input.action.startsWith('key') || input.action === 'text') && !this.native.capabilities.keyboard) ||
+      if (!input || (input.action === 'androidNavigation' && this.native.platform !== 'android') ||
+          ((input.action.startsWith('key') || input.action === 'text') && !this.native.capabilities.keyboard) ||
           (input.action.startsWith('touch') && !this.native.capabilities.touch)) return;
       const now = performance.now();
       if (input.action === 'move' && Number.isSafeInteger(message.seq)) {

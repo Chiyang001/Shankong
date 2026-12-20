@@ -31,6 +31,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Base64;
 import android.util.DisplayMetrics;
@@ -95,6 +96,7 @@ public final class CaptureService extends Service {
     };
     private CaptureSession session;
     private CaptureWorker capture;
+    private PowerManager.WakeLock sharingDisplay;
     private boolean screenOffRegistered;
     private boolean ending;
 
@@ -130,6 +132,7 @@ public final class CaptureService extends Service {
                 endSession("缺少本次录屏授权，请重新发起共享。");
                 return START_NOT_STICKY;
             }
+            keepDisplayOn();
             capture = new CaptureWorker(session, consent);
             capture.start();
         } catch (RuntimeException error) {
@@ -177,10 +180,26 @@ public final class CaptureService extends Service {
         screenOffRegistered = true;
     }
 
+    @android.annotation.SuppressLint("WakelockTimeout") // Held only for this foreground projection; released on every stop path.
+    @SuppressWarnings("deprecation") // Activity window flags stop working when a shared app is in front.
+    private void keepDisplayOn() {
+        if (sharingDisplay == null) {
+            sharingDisplay = getSystemService(PowerManager.class)
+                    .newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "Shankong:ScreenShare");
+            sharingDisplay.setReferenceCounted(false);
+        }
+        if (!sharingDisplay.isHeld()) sharingDisplay.acquire();
+    }
+
+    private void releaseDisplay() {
+        if (sharingDisplay != null && sharingDisplay.isHeld()) sharingDisplay.release();
+    }
+
     private void endSession(String error) {
         if (ending || session == null) return;
         ending = true;
         session.invalidate();
+        releaseDisplay();
         session.listener.onCaptureEnded(session, error);
         stopSelf();
     }
@@ -197,6 +216,7 @@ public final class CaptureService extends Service {
 
     @Override
     public void onDestroy() {
+        releaseDisplay();
         if (screenOffRegistered) unregisterReceiver(screenOff);
         if (capture != null) capture.close();
         if (session != null && !ending) {
@@ -362,6 +382,11 @@ public final class CaptureService extends Service {
         private void resizeCapture(Point size) {
             target.fullDisplay = Build.VERSION.SDK_INT < 34 || size.equals(confirmedContentSize)
                     && size.equals(displaySize());
+            if (!target.fullDisplay || (capturedSize != null && !size.equals(capturedSize))) {
+                main.post(() -> {
+                    if (!target.stopped) RemoteTouchService.clearScreenAnnotation();
+                });
+            }
             if (size.equals(capturedSize)) return;
             float scale = Math.min(1f, MAX_FRAME_EDGE / (float) Math.max(size.x, size.y));
             int width = Math.max(1, Math.round(size.x * scale));

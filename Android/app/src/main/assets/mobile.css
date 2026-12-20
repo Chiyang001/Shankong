@@ -79,7 +79,7 @@ body.viewing .toast { bottom: 12px; }
   position: absolute; content: ""; inset: 0; z-index: -1;
   background: radial-gradient(ellipse at 50% 50%, #a8dbff88, transparent 75%);
 }
-.notebook, .handset {
+.notebook, .handset, .tablet {
   position: relative; display: block; background: #5199f4 var(--wall) center / cover;
   border: 4px solid #172941; border-radius: 9px; box-shadow: 0 0 0 1px #6f8699, 0 11px 12px -4px #142b4a40;
 }
@@ -91,6 +91,8 @@ body.viewing .toast { bottom: 12px; }
 }
 .handset { height: 74%; aspect-ratio: .49; border-width: 3px; transform: rotate(9deg); border-radius: 10px; }
 .handset::after { position: absolute; content: ""; width: 25%; height: 4%; top: 3%; left: 37.5%; border-radius: 20px; background: #102341; }
+.tablet { height: 60%; aspect-ratio: 1.5; border-width: 4px; transform: rotate(-6deg); }
+.tablet::after { position: absolute; content: ""; inset: auto 38% 4%; height: 2px; border-radius: 2px; background: #fffe; }
 .device-art img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 4px; }
 .welcome-art .notebook { width: 59%; max-width: 222px; margin-right: 10%; transform: perspective(600px) rotateY(11deg) rotate(-3deg); }
 .welcome-art .handset { position: absolute; height: 50%; left: 66%; bottom: 16%; background-position: 83% center; animation: hover-phone 5s ease-in-out infinite; }
@@ -113,7 +115,7 @@ body.viewing .toast { bottom: 12px; }
 .device-open:active .device-art > span { scale: .95; }
 .device-art > span { transition: scale .3s var(--spring); }
 .mobile-device[data-online="false"] .device-art { filter: saturate(.55); }
-.mobile-device[data-kind="phone"] .device-art { background: radial-gradient(ellipse at 50% 80%,var(--sky-center),var(--accent-wash)); }
+.mobile-device:is([data-kind="phone"], [data-kind="tablet"]) .device-art { background: radial-gradient(ellipse at 50% 80%,var(--sky-center),var(--accent-wash)); }
 .mobile-device .device-state {
   position: absolute; top: 11px; left: 11px; background: var(--glass);
   border-radius: 20px; padding: 6px 9px; font-size: 11px; line-height: 14px;
@@ -141,7 +143,7 @@ body.viewing .toast { bottom: 12px; }
 .compact .device-art { height: 54px; border-radius: 13px; }
 .compact .device-art .notebook { width: 71%; border-width: 2px; border-radius: 4px; }
 .compact .notebook::after { min-height: 2px; bottom: -15%; }
-.compact .handset { border-width: 2px; border-radius: 4px; }
+.compact .handset, .compact .tablet { border-width: 2px; border-radius: 4px; }
 .compact .mobile-device .android-device-copy { padding: 0 100px 21px 11px; }
 .compact .android-device-copy small { display: none; }
 .compact .mobile-device .device-state { top: 46px; left: 83px; padding: 0; background: transparent; }
@@ -163,7 +165,7 @@ body.viewing .toast { bottom: 12px; }
 }
 
 /* Invite, device detail and account panels */
-.panel, .android-setting-group, .android-windows-home, .android-detail-card { box-shadow: var(--shadow); }
+.panel, .android-setting-group, .android-device-home, .android-detail-card { box-shadow: var(--shadow); }
 .panel { padding: 18px; }
 .join-panel {
   background: linear-gradient(108deg, #032264f7, #06469dc9 48%, #0e60bf42), var(--wall) center / cover;

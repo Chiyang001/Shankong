@@ -46,6 +46,14 @@
     </header>
 
     <main id="home" class="main">
+      <section id="android-touch-notice" class="android-touch-notice" aria-labelledby="android-touch-notice-title" hidden>
+        <div role="alert">
+          <strong id="android-touch-notice-title"></strong>
+          <p id="android-touch-notice-detail"></p>
+        </div>
+        <button type="button" class="button primary compact" id="android-touch-notice-settings">去开启</button>
+        <button type="button" class="dialog-close" id="android-touch-notice-close" aria-label="关闭权限提示"><i class="icon icon-close" aria-hidden="true"></i></button>
+      </section>
       <section class="android-page" id="android-devices" aria-labelledby="android-device-title">
         <div class="android-page-head">
           <h1 id="android-device-title">我的设备</h1>
@@ -73,7 +81,7 @@
               <span class="pair-mark"><svg class="line-icon" viewBox="0 0 24 24"><path d="M3 8h17l-4-4M21 16H4l4 4"/></svg></span>
             </div>
             <h2 id="android-empty-title">登录后查看设备</h2>
-            <p id="android-empty-description">在电脑上登录同一个闪控账号，设备就会显示在这里。</p>
+            <p id="android-empty-description">在另一台手机或电脑上登录同一个闪控账号，即可连接。</p>
             <div class="empty-actions">
               <button class="button primary" id="account-open" type="button" aria-haspopup="dialog">登录或注册</button>
               <button class="button quiet android-labeled-button" id="android-use-invite" type="button"><i class="icon icon-link" aria-hidden="true"></i>使用邀请码</button>
@@ -102,8 +110,8 @@
           </form>
         </section>
         <section class="panel host-panel">
-          <div class="panel-title"><i class="icon icon-monitor" aria-hidden="true"></i><h2>共享这台手机</h2></div>
-          <p class="field-note" id="host-description">在电脑上输入邀请码。每次共享都需在手机上确认。</p>
+          <div class="panel-title"><i class="icon icon-phone" aria-hidden="true"></i><h2>共享这台手机</h2></div>
+          <p class="field-note" id="host-description">在另一台设备上输入邀请码。每次共享都需在本机确认。</p>
           <div class="android-invite-code" id="code-area" hidden>
             <output id="invite-code" aria-label="邀请码"></output>
             <button type="button" id="copy-button" class="android-text-button">复制邀请码</button>
@@ -161,11 +169,11 @@
           </div>
           <div class="android-detail-state"><span>设备状态</span><strong class="device-state" id="android-detail-status"></strong></div>
         </div>
-        <section id="android-windows-home" class="android-windows-home" aria-label="设备主页">
+        <section id="android-device-home" class="android-device-home" aria-label="设备主页">
           <div class="android-desktop-entry">
             <button class="android-desktop-preview" type="button" id="android-connect">
               <img id="android-desktop-thumb" alt="" hidden>
-              <span class="android-preview-symbol" aria-hidden="true"><i class="icon icon-monitor"></i></span>
+              <span class="android-preview-symbol" aria-hidden="true"><i class="icon icon-monitor" id="android-connect-icon"></i></span>
               <span class="android-preview-copy" role="status"><strong id="android-connect-label" class="connection-status-text">进入桌面</strong><small id="android-connect-detail" hidden></small></span>
             </button>
             <button class="android-cancel-connect" id="android-cancel-connect" type="button" hidden>取消连接</button>
@@ -221,6 +229,11 @@
         <canvas id="remote-canvas" hidden></canvas>
       </div>
       <p class="android-rotate-hint" role="status">横屏后可操作电脑</p>
+      <div class="android-remote-navigation" role="group" aria-label="被控手机导航" hidden>
+        <button type="button" data-android-navigation="back"><i class="icon icon-back" aria-hidden="true"></i>返回</button>
+        <button type="button" data-android-navigation="home"><i class="icon icon-home" aria-hidden="true"></i>主页</button>
+        <button type="button" data-android-navigation="recents"><i class="icon icon-windows" aria-hidden="true"></i>最近任务</button>
+      </div>
     </main>
   </div>
 

@@ -23,6 +23,7 @@
   let networkRead;
   let connectedAt;
   let viewerMedia;
+  let annotationTarget;
   async function refreshNetwork() {
     const box = $('android-network-overlay');
     const session = getSession();
@@ -708,10 +709,13 @@
 
   function buildDrawer(drawer) {
     const general = drawer.querySelector('.android-drawer-group');
-    general.append(button('翻转横屏', () => window.flashNative.flipViewer().catch(error => toast(error.message)), ''));
+    const flip = button('翻转横屏', () => window.flashNative.flipViewer().catch(error => toast(error.message)), '');
+    flip.dataset.windowsViewer = '';
+    general.append(flip);
 
     const display = $('android-viewer-display');
     const displays = setting(display, 'android-remote-display', '当前显示器');
+    displays.parentElement.dataset.windowsViewer = '';
     displays.addEventListener('change', () => {
       if (!requestDisplay(getSession(), Number(displays.value))) syncDrawer();
     });
@@ -733,11 +737,13 @@
         requestScreenMode(active ? `${mode}-off` : mode);
       }, '');
       control.dataset.screenMode = mode;
+      control.dataset.windowsViewer = '';
       display.append(control);
     }
     drawerNote(display, 'android-display-note');
 
     const quality = drawerGroup(drawer, '画质', 'quality', general.nextElementSibling);
+    quality.dataset.windowsViewer = '';
     const resolution = setting(quality, 'android-remote-resolution', '分辨率上限');
     const fps = setting(quality, 'android-remote-fps', '帧率上限');
     const bitrate = setting(quality, 'android-remote-bitrate', '码率上限');
@@ -778,6 +784,7 @@
     const safety = $('android-viewer-safety');
     const privacy = drawerToggle('隐私屏保', () => requestScreenMode(getSession()?.privacyEnabled ? 'privacy-off' : 'privacy'));
     privacy.id = 'android-privacy';
+    privacy.dataset.windowsViewer = '';
     const monitorPrivacy = drawerToggle('停用实体显示器', () => requestScreenMode(getSession()?.monitorsOff ? 'monitors-on' : 'monitors-off'));
     monitorPrivacy.id = 'android-monitor-privacy';
     const preview = drawerToggle('保存设备预览', () => {
@@ -788,13 +795,15 @@
       deviceChanged(selected);
     });
     preview.id = 'android-remember-preview';
+    preview.dataset.windowsViewer = '';
     safety.append(privacy, monitorPrivacy, preview);
 
     const more = drawerGroup(drawer, '工具', 'tools');
     const capture = button('保存截图', null, '');
     const record = button('录制远程画面', null, '');
+    record.dataset.windowsViewer = '';
     const annotate = drawerToggle('画面批注');
-    const clear = button('清除本地批注', null, '');
+    const clear = button('清除批注', null, '');
     const stats = drawerToggle('显示网络状态', () => {
       preferences.showNetwork = !preferences.showNetwork;
       savePreferences();
@@ -802,11 +811,16 @@
       void refreshNetwork();
     });
     stats.setAttribute('aria-pressed', String(!!preferences.showNetwork));
-    more.append(capture, record, annotate, clear, stats, button('文件传输', () => openRemoteTool('files'), ''),
-      button('终端', () => openRemoteTool('terminal'), ''));
+    const files = button('文件传输', () => openRemoteTool('files'), '');
+    const terminal = button('终端', () => openRemoteTool('terminal'), '');
+    files.id = 'android-viewer-files';
+    terminal.dataset.windowsViewer = '';
+    more.append(capture, record, annotate, clear);
+    drawerNote(more, 'android-annotation-note');
+    more.append(stats, files, terminal);
     viewerMedia.bindControls({ capture, record, annotate, clear });
     if (globalThis.FlashAndroidClipboard) {
-      for (const [action, title] of [['copy', '复制电脑端所选内容'], ['paste', '粘贴手机剪贴板']]) {
+      for (const [action, title] of [['copy', '复制被控端所选文字'], ['paste', '粘贴手机剪贴板']]) {
         const clipboard = button(title, () => {
           context.showDrawer(false);
           globalThis.FlashAndroidClipboard[action](getSession());
@@ -824,7 +838,7 @@
 
   function openRemoteTool(kind) {
     const session = getSession();
-    if (!session) return;
+    if (!session || session.captureMode === 'frames' && (kind === 'terminal' || !session.phase?.files?.available)) return;
     context.showDrawer(false);
     if (kind === 'files') {
       $('android-file-title').textContent = (session.deviceName || '远程电脑') + ' · 文件传输';
@@ -865,12 +879,22 @@
     monitorPrivacy.setAttribute('aria-pressed', String(session?.monitorsOff === true));
     const audio = $('android-remote-audio');
     const video = $('remote-video');
+    const phone = session?.captureMode === 'frames';
+    const syncInk = interactive && session.canSyncAnnotations();
+    const target = connected ? [session.displayIndex, session.virtualDesktops?.index, interactive,
+      !!session.privacyEnabled, !!session.monitorsOff].join('/') : undefined;
+    if (annotationTarget && target !== annotationTarget) viewerMedia.clearDrawing();
+    annotationTarget = target;
+    viewerNote('android-annotation-note', !connected || phone ? '' : syncInk
+      ? '批注会实时显示在被控电脑上。' : '当前仅在本机显示批注。');
     const available = connected && session.receivesAudio && video.srcObject?.getAudioTracks().some(track => track.readyState === 'live');
+    audio.hidden = phone;
     audio.setAttribute('aria-pressed', String(session?.phase?.hostAudioMuted === true));
     audio.disabled = !interactive || !session.hostAudioMuteAllowed || !!session.phase.audioMuteRequest ||
       typeof session.phase.hostAudioMuted !== 'boolean';
     $('android-remote-volume').disabled = !available;
-    const audioMessage = available ? '' : session?.receivesAudio ? '正在等待电脑声音…' : '电脑未共享系统声音。';
+    const audioMessage = available ? '' : session?.receivesAudio ? '正在等待远程声音…' :
+      phone ? '被控手机未共享媒体声音。' : '电脑未共享系统声音。';
     const audioNote = $('android-audio-note');
     if (audioNote.textContent !== audioMessage) viewerNote(audioNote.id, audioMessage);
 
@@ -889,7 +913,7 @@
     displays.disabled = count < 2 || !connected || displayBusy;
 
     const desktopSupported = session?.desktopTabs === true;
-    display.querySelector('[data-remote-shortcut="newDesktop"]').hidden = desktopSupported;
+    display.querySelector('[data-remote-shortcut="newDesktop"]').hidden = phone || desktopSupported;
     const desktops = $('android-virtual-desktops');
     desktops.hidden = !desktopSupported;
     const desktop = $('android-virtual-desktop');
@@ -912,6 +936,7 @@
     $('android-remote-fps').disabled = $('android-remote-bitrate').disabled = !ready || screenBusy;
     for (const option of $('android-remote-fps').options) option.disabled = ready && !session.resolutionOptions && [15, 120].includes(Number(option.value));
     $('android-viewer-power').hidden = !session?.powerAllowed;
+    $('android-viewer-files').hidden = phone && !session.phase?.files?.available;
     for (const control of context.drawer.querySelectorAll('[data-viewer-clipboard]')) {
       control.hidden = !session?.clipboardBridge;
       control.disabled = !interactive || !session.phase.clipboard?.ready;
@@ -983,6 +1008,7 @@
         if (session.control && context.defaultViewOnly() && !session.startViewOnly) context.setViewOnly(true);
         break;
       }
+      case 'audio':
       case 'video':
         for (const track of data.getAudioTracks()) track.addEventListener('ended', syncDrawer, { once: true });
         data.addEventListener('addtrack', ({ track }) => {
@@ -994,6 +1020,7 @@
         break;
       case 'route':
       case 'interrupted':
+        viewerMedia.clearDrawing();
         pendingDisplay = undefined;
         clearScreenMode();
         clearTimeout(pendingQuality?.timer);
@@ -1094,7 +1121,8 @@
     const video = $('remote-video');
     const stage = $('stage');
     viewerMedia = FlashAndroidViewerMedia.setup({ stage, video, frame: $('remote-canvas'), inputPoint: args.inputPoint,
-      imageBounds: args.imageBounds, toast, onAnnotating(active) {
+      imageBounds: args.imageBounds, toast, getSession,
+      onAnnotating(active) {
         if (active) {
           context.releaseInputs();
           stage.blur();
@@ -1211,6 +1239,6 @@
 
   const prefersToolView = session => requested?.id === sessionDevice(session) &&
     ['files', 'terminal', 'power'].includes(requested?.kind);
-  globalThis.FlashAndroidTools = Object.freeze({ setup, sessionEvent, deviceChanged, forgetDevice, thumbnail, rememberPreview, prefersToolView,
+  globalThis.FlashAndroidTools = Object.freeze({ setup, sessionEvent, deviceChanged, forgetDevice, thumbnail, prefersToolView,
     syncDrawer, refreshDrawing: () => viewerMedia?.refreshDrawing() });
 })();

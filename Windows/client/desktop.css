@@ -439,6 +439,7 @@ body.windows {
 }
 .device-tile[data-kind="computer"] { --sky: light-dark(#e2e9ff, #29385b); --screen: #395fbc; --glow: #97d4ff; }
 .device-tile[data-kind="phone"] { --sky: light-dark(#ffeddd, #503a33); --screen: #ba534a; --glow: #ffe295; }
+.device-tile[data-kind="tablet"] { --sky: light-dark(#d7f2f1, #203f43); --screen: #187d88; --glow: #9eead7; }
 .device-tile:is(:hover, :focus-within) { border-color: var(--selection-stroke); box-shadow: 0 5px 18px #144ca31a; }
 .tile-open { position: relative; padding: 0; border: 0; color: inherit; background: transparent; text-align: left; }
 .windows .tile-open:focus-visible { outline-offset: -3px; }
@@ -492,6 +493,9 @@ body.windows {
 [data-kind="phone"] .tile-screen { width: 54px; height: 106px; border-radius: 12px; border-width: 3px; transform: rotate(9deg); }
 [data-kind="phone"] .tile-screen::after { inset: 3px 17px auto; height: 4px; background: #142031; border: 0; border-radius: 5px; }
 [data-kind="phone"] .tile-art::after { width: 91px; top: calc(50% + 47px); }
+[data-kind="tablet"] .tile-screen { width: 125px; height: 84px; border-radius: 10px; border-width: 4px; transform: rotate(-6deg); }
+[data-kind="tablet"] .tile-screen::after { inset: auto 38% 4px; height: 2px; background: #fffe; border: 0; border-radius: 2px; }
+[data-kind="tablet"] .tile-art::after { width: 137px; top: calc(50% + 37px); }
 .tile-status, .tile-star {
   position: absolute;
   top: 12px;

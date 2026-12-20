@@ -71,7 +71,10 @@ function deviceDetails(value, platform) {
     const text = clean(value[key], limit);
     if (text) details[key] = text;
   }
-  if (platform === 'android') return Object.keys(details).length ? JSON.stringify(details) : null;
+  if (platform === 'android') {
+    if (['phone', 'tablet'].includes(value.formFactor)) details.formFactor = value.formFactor;
+    return Object.keys(details).length ? JSON.stringify(details) : null;
+  }
   for (const key of ['networkMac', 'mac']) {
     const mac = typeof value[key] === 'string' ? value[key].toUpperCase() : '';
     if (MAC_ADDRESS.test(mac) && mac !== '00:00:00:00:00:00') details[key] = mac;

@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  function setup({ stage, video, frame, inputPoint, imageBounds, onAnnotating, toast }) {
+  function setup({ stage, video, frame, inputPoint, imageBounds, onAnnotating, getSession, toast }) {
     const overlay = document.createElement('canvas');
     overlay.id = 'android-screen-annotation';
     overlay.hidden = true;
@@ -18,6 +18,9 @@
     remote.append(exit);
 
     const paths = [];
+    const pendingInk = [];
+    let inkTimer;
+    let sendingStroke = false;
     let pointerId;
     let drawingFrame;
     let recording;
@@ -117,26 +120,29 @@
       drawingFrame = undefined;
       if (overlay.hidden) return;
       const ratio = Math.min(2, window.devicePixelRatio || 1);
-      const width = Math.round(overlay.clientWidth * ratio);
-      const height = Math.round(overlay.clientHeight * ratio);
+      const bounds = overlay.getBoundingClientRect();
+      const width = Math.round(bounds.width * ratio);
+      const height = Math.round(bounds.height * ratio);
       if (!width || !height) return;
       const image = imageBounds();
       if (overlay.width !== width) overlay.width = width;
       if (overlay.height !== height) overlay.height = height;
-      ink.clearRect(0, 0, width, height);
+      ink.setTransform(width / bounds.width, 0, 0, height / bounds.height, 0, 0);
+      ink.clearRect(0, 0, bounds.width, bounds.height);
       ink.lineCap = ink.lineJoin = 'round';
       if (!image) return;
-      const offsetX = (image.left - image.viewport.left) * ratio;
-      const offsetY = (image.top - image.viewport.top) * ratio;
+      const offsetX = image.left - bounds.left;
+      const offsetY = image.top - bounds.top;
       for (const path of paths) {
         const [start] = path;
         ink.beginPath();
-        ink.moveTo(offsetX + start.x * image.width * ratio, offsetY + start.y * image.height * ratio);
-        for (const point of path) ink.lineTo(offsetX + point.x * image.width * ratio, offsetY + point.y * image.height * ratio);
-        ink.lineWidth = 5 * ratio;
+        ink.moveTo(offsetX + start.x * image.width, offsetY + start.y * image.height);
+        for (const point of path) ink.lineTo(offsetX + point.x * image.width, offsetY + point.y * image.height);
+        if (path.length === 1) ink.lineTo(offsetX + start.x * image.width + .01, offsetY + start.y * image.height);
+        ink.lineWidth = 5;
         ink.strokeStyle = '#191919';
         ink.stroke();
-        ink.lineWidth = 2 * ratio;
+        ink.lineWidth = 2;
         ink.strokeStyle = '#fff';
         ink.stroke();
       }
@@ -147,20 +153,61 @@
     }
 
     function releaseStroke() {
+      flushInk();
+      sendingStroke = false;
       const captured = pointerId;
       pointerId = undefined;
       if (captured !== undefined && overlay.hasPointerCapture(captured)) overlay.releasePointerCapture(captured);
     }
 
     function clearDrawing() {
+      if (overlay.hidden && !paths.length) return;
+      pendingInk.length = 0;
       releaseStroke();
       paths.length = 0;
+      getSession()?.sendScreenAnnotation('clear');
       refreshDrawing();
+    }
+
+    function flushInk() {
+      clearTimeout(inkTimer);
+      inkTimer = undefined;
+      const session = getSession();
+      while (pendingInk.length) {
+        const { action, points, created } = pendingInk[0];
+        if (!session?.canSyncAnnotations() || performance.now() - created > 500) {
+          pendingInk.length = 0;
+          sendingStroke = false;
+          return;
+        }
+        if (!session.sendScreenAnnotation(action, points)) {
+          inkTimer = setTimeout(flushInk, 32);
+          return;
+        }
+        pendingInk.shift();
+      }
+    }
+
+    function queueInk(point, start = false) {
+      refreshDrawing();
+      if (start) sendingStroke = Boolean(getSession()?.canSyncAnnotations());
+      if (!sendingStroke) return;
+      // Send the first point immediately. Batch moves independently of local rendering and
+      // keep stroke boundaries intact if the ordered control channel is briefly congested.
+      let packet = pendingInk.at(-1);
+      if (start || !packet || packet.points.length === 16) {
+        packet = { action: start ? 'start' : 'append', points: [], created: performance.now() };
+        pendingInk.push(packet);
+      }
+      const wirePoint = { x: Math.round(point.x * 10000) / 10000, y: Math.round(point.y * 10000) / 10000 };
+      packet.points.push(wirePoint);
+      if (start) flushInk();
+      else inkTimer ??= setTimeout(flushInk, 16);
     }
 
     function setAnnotation(active) {
       if (active === !overlay.hidden) return;
-      releaseStroke();
+      if (!active) clearDrawing();
       overlay.hidden = exit.hidden = !active;
       remote.classList.toggle('android-annotating', active);
       onAnnotating(active);
@@ -179,15 +226,21 @@
           if (!point) return;
           if (paths.length >= 60) paths.shift();
           paths.push([point]);
+          queueInk(point, true);
           pointerId = event.pointerId;
           overlay.setPointerCapture(pointerId);
-        } else if (type === 'pointermove' && pointerId === event.pointerId) {
-          const path = paths.at(-1);
-          const point = inputPoint(event);
-          if (!point || path.length >= 1500) return;
-          path.push(point);
-          refreshDrawing();
-        } else if (pointerId === event.pointerId) releaseStroke();
+        } else if (pointerId !== undefined && pointerId === event.pointerId) {
+          if (type === 'pointermove' || type === 'pointerup') {
+            const path = paths.at(-1);
+            const last = path.at(-1);
+            const point = inputPoint(event);
+            if (point && path.length < 1500 && (point.x !== last.x || point.y !== last.y)) {
+              path.push(point);
+              queueInk(point);
+            }
+          }
+          if (type !== 'pointermove') releaseStroke();
+        }
       }, { capture: true, passive: false });
     }
 
@@ -211,10 +264,9 @@
     function endSession() {
       stopRecording();
       setAnnotation(false);
-      clearDrawing();
     }
 
-    return { bindControls, endSession, refreshDrawing };
+    return { bindControls, endSession, refreshDrawing, clearDrawing };
   }
 
   globalThis.FlashAndroidViewerMedia = Object.freeze({ setup });

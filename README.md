@@ -3,33 +3,33 @@
 <h1 align="center">闪控 · Shankong</h1>
 
 <p align="center">在电脑和手机之间远程控制、共享屏幕和传输文件</p>
-<p align="center"><a href="#下载安装">下载 v1.0.1</a> · <a href="#快速开始">快速开始</a> · <a href="更新说明.md">更新说明</a> · <a href="#技术报告与实测">技术报告</a> · <a href="Server/README.md">自建信令</a></p>
+<p align="center"><a href="#下载安装">下载 v1.0.2</a> · <a href="#快速开始">快速开始</a> · <a href="更新说明.md">更新说明</a> · <a href="#技术报告与实测">技术报告</a> · <a href="Server/README.md">自建信令</a></p>
 
 闪控是一款开源远程协助工具。登录同一账号，即可从设备列表连接自己的电脑或手机。临时协助他人时，双方通过 8 位一次性邀请码建立连接，由共享方确认权限。画面和操作通过 WebRTC 在设备间点对点传输。
 
 ## 下载安装
 
-大多数 Windows 10 和 11 电脑请选择 **x64 安装版**。安卓手机请选择 **通用 APK**。从 1.0.0-PreUltra 升级时，请先手动安装一次 1.0.1。
+大多数 Windows 10 和 11 电脑请选择 **x64 安装版**。安卓手机和平板请选择 **通用 APK**。从 1.0.0-PreUltra 升级时，请先手动安装一次 1.0.2。
 
 | 平台 | 下载 | 适用场景 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [安装版 EXE](https://github.com/Chiyang001/Shankong/releases/download/v1.0.1/Shankong-1.0.1-Windows-x64-Setup.exe) | 含虚拟显示驱动，支持虚拟屏和超级屏 |
-| Windows 10 / 11 x64 | [便携版 ZIP](https://github.com/Chiyang001/Shankong/releases/download/v1.0.1/Shankong-1.0.1-Windows-x64-Portable.zip) | 完整解压后运行 `FlashRemote.exe` |
-| Windows ARM64 | [便携版 ZIP](https://github.com/Chiyang001/Shankong/releases/download/v1.0.1/Shankong-1.0.1-Windows-arm64-Portable.zip) | ARM 架构电脑 |
-| Android 8.0 及以上 | [通用 APK](https://github.com/Chiyang001/Shankong/releases/download/v1.0.1/Shankong-1.0.1-Android-Universal.apk) | 可覆盖安装同签名的正式版 |
-| Windows 7 SP1 64 位 | [兼容安装版 EXE](https://github.com/Chiyang001/Shankong/releases/download/v1.0.1/Shankong-1.0.1-Windows-Win7-x64-Setup.exe) | 需要 .NET Framework 4.8 |
-| Windows 7 SP1 32 位 | [兼容安装版 EXE](https://github.com/Chiyang001/Shankong/releases/download/v1.0.1/Shankong-1.0.1-Windows-Win7-x86-Setup.exe) | 需要 .NET Framework 4.8 |
+| Windows 10 / 11 x64 | [安装版 EXE](https://github.com/Chiyang001/Shankong/releases/download/v1.0.2/Shankong-1.0.2-Windows-x64-Setup.exe) | 含虚拟显示驱动，支持虚拟屏和超级屏 |
+| Windows 10 / 11 x64 | [便携版 ZIP](https://github.com/Chiyang001/Shankong/releases/download/v1.0.2/Shankong-1.0.2-Windows-x64-Portable.zip) | 完整解压后运行 `FlashRemote.exe` |
+| Windows ARM64 | [便携版 ZIP](https://github.com/Chiyang001/Shankong/releases/download/v1.0.2/Shankong-1.0.2-Windows-arm64-Portable.zip) | ARM 架构电脑 |
+| Android 8.0 及以上 | [通用 APK](https://github.com/Chiyang001/Shankong/releases/download/v1.0.2/Shankong-1.0.2-Android-Universal.apk) | 可覆盖安装同签名的正式版 |
+| Windows 7 SP1 64 位 | [兼容安装版 EXE](https://github.com/Chiyang001/Shankong/releases/download/v1.0.2/Shankong-1.0.2-Windows-Win7-x64-Setup.exe) | 需要 .NET Framework 4.8 |
+| Windows 7 SP1 32 位 | [兼容安装版 EXE](https://github.com/Chiyang001/Shankong/releases/download/v1.0.2/Shankong-1.0.2-Windows-Win7-x86-Setup.exe) | 需要 .NET Framework 4.8 |
 
-[全部发布文件](https://github.com/Chiyang001/Shankong/releases/tag/v1.0.1) · [SHA-256 校验清单](https://github.com/Chiyang001/Shankong/releases/download/v1.0.1/SHA256SUMS.txt)
+[全部发布文件](https://github.com/Chiyang001/Shankong/releases/tag/v1.0.2) · [SHA-256 校验清单](https://github.com/Chiyang001/Shankong/releases/download/v1.0.2/SHA256SUMS.txt)
 
 Win7 兼容版使用已停止维护的 Electron 22，建议只连接可信设备。虚拟显示、隐私屏保和远程终端等功能仅在常规版提供。详见 [Windows 兼容说明](Windows/README.md)。
 
-## 1.0.1 新变化
+## 1.0.2 新变化
 
-- **设备与协助分开。** 首页可以搜索、收藏设备，在卡片和紧凑列表之间切换。临时协助有独立入口。
-- **两端共用蓝色主题和新版图标。** Windows 将标题栏与导航合并，Android 使用底部导航。两端都能从 12 款动物头像中选择或随机更换。
-- **远控操作更集中。** Windows 控制中心整合画质、声音和窗口设置，修复全屏与截图快捷键。Windows 被控时默认使用 DXGI 桌面复制，保留共享状态和断开入口。
-- **更新由你确认。** 两端启动时检查 GitHub Release，确认后再下载和校验。可勾选「不再提醒」，或在「设置 → 关于」手动检查。Android 由系统安装器确认安装。
+- **用手机控制另一台手机。** 支持点按、长按和滑动。可以在控制中心隐藏底部的返回、主页和最近任务键，闪控会记住这个选择。
+- **边画边同步。** 用手机或平板控制电脑时，打开「控制中心 → 工具 → 画面批注」，对方可以实时看到笔迹。Windows 被控端需要 Windows 10 2004 或更新版本。仅观看时，批注只在本机显示。
+- **缩放后的点击和批注更准确。** 修复填满画面、实际大小 1:1、双指缩放和平移后的落点偏移。
+- **区分手机和平板。** 两端的设备列表会为识别出的平板显示专属图标。修复手机首页「远程触控尚未开启」提示的关闭按钮换行问题。
 
 <p align="center"><img src="docs/assets/release-desktop.png" alt="Windows 设备首页，支持搜索、切换视图和立即连接" width="920"></p>
 <p align="center"><img src="docs/assets/release-mobile.png" alt="Android 设备列表" width="29%"> <img src="docs/assets/release-assist.png" alt="Android 邀请码协助" width="29%"> <img src="docs/assets/release-avatars.png" alt="Android 头像库" width="29%"></p>

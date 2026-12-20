@@ -771,7 +771,7 @@
     }
 
     function deviceIconSource(item) {
-      return item?.platform === 'android' ? '#icon-phone' : '#icon-monitor';
+      return item?.platform === 'android' ? '#icon-' + FlashAccounts.deviceKind(item) : '#icon-monitor';
     }
 
     function deviceIcon(item) {
@@ -922,7 +922,7 @@
       description.textContent = own ? '其他已登录同一账号的设备可以向本机发起连接。'
         : item?.busy ? '此设备正在处理一个连接。'
         : item?.online ? '可通过同一账号直接连接。'
-        : phone ? '在手机上打开闪控并保持前台后即可连接。'
+        : phone ? `在${FlashAccounts.deviceLabel(item)}上打开闪控并保持前台后即可连接。`
         : item ? '在这台电脑上打开闪控后即可连接。'
         : unavailableService ? '连接恢复后会自动刷新设备。'
         : deviceState?.accountEmail ? '在其他电脑或手机上打开闪控并登录同一账号。'
@@ -1046,7 +1046,7 @@
       const own = item.id === deviceState.ownId;
       const favorite = library.favorites.includes(item.id);
       tile.dataset.device = item.id;
-      tile.dataset.kind = phone ? 'phone' : own ? 'local' : 'computer';
+      tile.dataset.kind = own && !phone ? 'local' : FlashAccounts.deviceKind(item);
       tile.dataset.state = item.busy ? 'busy' : item.online ? 'online' : 'offline';
       const open = tile.querySelector('.tile-open');
       const name = tile.querySelector('strong');
@@ -1054,7 +1054,7 @@
       open.title = '查看设备详情 · ' + item.name;
       open.addEventListener('click', () => openDevice(item.id));
       tile.querySelector('.tile-status').textContent = deviceStatus(item);
-      const platform = phone ? 'Android' : 'Windows';
+      const platform = phone ? 'Android ' + FlashAccounts.deviceLabel(item) : 'Windows';
       const info = tile.querySelector('small');
       info.textContent = platform;
       if (!item.online && Number.isFinite(item.lastSeen) && item.lastSeen > 0) {
@@ -1108,8 +1108,8 @@
       const query = search.value.trim().toLocaleLowerCase();
       const onlyOnline = online.getAttribute('aria-pressed') === 'true';
       const locked = isBusy() || Boolean(deviceState?.busy);
-      const signature = JSON.stringify([devices.map(({id, name, online, busy, platform, lastSeen}) =>
-        [id, name, online, busy, platform, online ? null : lastSeen]), query, onlyOnline, locked,
+      const signature = JSON.stringify([devices.map(item =>
+        [item.id, item.name, item.online, item.busy, FlashAccounts.deviceKind(item), item.online ? null : item.lastSeen]), query, onlyOnline, locked,
         library, assistHistory, selected, deviceState?.ownId, deviceState?.accountEmail, connect.disabled, [...availableApps.values()]]);
       if (overviewSignature === signature) return;
       overviewSignature = signature;
@@ -1132,7 +1132,7 @@
         }
       }
       const matches = devices.filter(item => (!onlyOnline || item.online) &&
-        [item.name, item.platform, item.platform === 'android' ? '手机' : '电脑'].some(value => value.toLocaleLowerCase().includes(query)));
+        [item.name, item.platform, FlashAccounts.deviceLabel(item)].some(value => value.toLocaleLowerCase().includes(query)));
       rows(deviceOverview, matches, '没有符合条件的设备', 'search');
       rows(favoriteList, devices.filter(device => device.platform === 'windows' && library.favorites.includes(device.id)),
         deviceState?.accountEmail ? '点击电脑卡片右上角的星标，即可添加收藏。' : '登录后可收藏账号设备。', 'star');
@@ -1528,6 +1528,12 @@
       updateLatency();
       const phone = next.captureMode === 'frames';
       $('remote-phone').hidden = !phone;
+      if (phone) {
+        const device = deviceState?.devices.find(item => item.id === next.pairing?.deviceId);
+        const tablet = (next.formFactor ?? FlashAccounts.deviceKind(device)) === 'tablet';
+        $('remote-phone').querySelector('use').setAttribute('href', tablet ? '#icon-tablet' : '#icon-phone');
+        $('remote-phone-label').textContent = tablet ? '平板屏幕' : '手机屏幕';
+      }
       $('remote-phone-size').textContent = '';
       displaysLabel.hidden = phone;
       menuList.querySelector('[aria-controls="remote-panel-display"]').hidden = phone && next.displayCount <= 1;

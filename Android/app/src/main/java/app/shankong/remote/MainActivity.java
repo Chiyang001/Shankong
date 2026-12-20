@@ -22,6 +22,7 @@ import android.view.Surface;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.RenderProcessGoneDetail;
@@ -73,7 +74,7 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
     private static final int PLAYBACK_AUDIO_PERMISSION = 9202;
 
     private FrameLayout content;
-    private WebView page;
+    private SessionWebView page;
     private WebMessagePort bridge;
     private boolean bridgeFailed;
     private boolean debug;
@@ -112,7 +113,7 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
             });
         }
         setContentView(content);
-        setViewerMode(false, false);
+        setViewerMode(false, false, false);
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
@@ -126,16 +127,35 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
         }
     }
 
+    private final class SessionWebView extends WebView {
+        private boolean sharing;
+
+        SessionWebView() { super(MainActivity.this); }
+
+        void setSharing(boolean active) {
+            if (sharing == active) return;
+            sharing = active;
+            onWindowVisibilityChanged(getWindowVisibility());
+        }
+
+        @Override
+        protected void onWindowVisibilityChanged(int visibility) {
+            // An authorized projection keeps using this WebRTC engine while other apps are on screen.
+            super.onWindowVisibilityChanged(sharing ? View.VISIBLE : visibility);
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo info) {
+            InputConnection connection = super.onCreateInputConnection(info);
+            if (viewing) info.imeOptions |= EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN;
+            return connection;
+        }
+    }
+
     @SuppressWarnings("deprecation")
     @SuppressLint("SetJavaScriptEnabled") // The packaged WebRTC client requires scripting. Navigation is blocked.
     private void openPage() {
-        page = new WebView(this) {
-            @Override public InputConnection onCreateInputConnection(EditorInfo info) {
-                InputConnection connection = super.onCreateInputConnection(info);
-                if (viewing) info.imeOptions |= EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN;
-                return connection;
-            }
-        };
+        page = new SessionWebView();
         WebSettings settings = page.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -313,7 +333,11 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
                     break;
                 }
                 capture.active = message.optBoolean("active");
-                if (!capture.active) RemoteTouchService.resetInput();
+                page.setSharing(capture.active);
+                if (!capture.active) {
+                    RemoteTouchService.resetInput();
+                    RemoteTouchService.clearScreenAnnotation();
+                }
                 RemoteTouchService.enableKeyboard(capture.active && capture.allowTouch);
                 respond(id, true, null);
                 break;
@@ -338,6 +362,15 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
                     JSONObject input = message.optJSONObject("input");
                     if (input != null) RemoteTouchService.dispatchInput(input);
                 }
+                break;
+            case "screenAnnotationSupported":
+                respond(id, capture != null && capture.active && capture.allowTouch && !capture.stopped
+                        && RemoteTouchService.isConnected(), null);
+                break;
+            case "screenAnnotation":
+                String action = message.optString("action");
+                if ("clear".equals(action)) RemoteTouchService.clearScreenAnnotation();
+                else if (canControlCapture(capture)) RemoteTouchService.paintScreenAnnotation(action, message.optJSONArray("points"));
                 break;
             case "copyCaptureText":
                 copyCaptureText(id);
@@ -368,7 +401,8 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
                 respond(id, true, null);
                 break;
             case "setViewerMode":
-                setViewerMode(message.optBoolean("viewing"), message.optBoolean("immersive"));
+                setViewerMode(message.optBoolean("viewing"), message.optBoolean("immersive"),
+                        message.optBoolean("landscape", true));
                 respond(id, true, null);
                 break;
             case "setTerminalMode":
@@ -414,6 +448,7 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
                 if (androidId != null && androidId.matches("[0-9a-fA-F]{16}") && !"9774d56d682e549c".equalsIgnoreCase(androidId))
                     put(details, "installationSource", androidId);
                 put(details, "model", Build.MODEL);
+                put(details, "formFactor", formFactor());
                 put(details, "manufacturer", Build.MANUFACTURER);
                 put(details, "androidVersion", Build.VERSION.RELEASE);
                 respond(id, details, null);
@@ -572,6 +607,10 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
         }
     }
 
+    private String formFactor() {
+        return getResources().getConfiguration().smallestScreenWidthDp >= 600 ? "tablet" : "phone";
+    }
+
     @Override
     public void onCaptureReady(CaptureSession session) {
         if (capture != session || session.stopped) return;
@@ -626,6 +665,8 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
         if (captureRequest != -1) respond(captureRequest, null, "屏幕共享已结束。");
         captureRequest = -1;
         if (previous != null) CaptureService.stop(previous);
+        if (page != null) page.setSharing(false);
+        RemoteTouchService.clearScreenAnnotation();
         RemoteTouchService.resetInput();
         RemoteTouchService.enableKeyboard(false);
     }
@@ -773,6 +814,7 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
     private void postAppearance() {
         JSONObject message = event("appearance");
         put(message, "mode", appearanceMode);
+        put(message, "formFactor", formFactor());
         put(message, "dark", darkAppearance());
         post(message);
     }
@@ -812,9 +854,11 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
     }
 
     @SuppressWarnings("deprecation")
-    private void setViewerMode(boolean viewing, boolean immersive) {
+    private void setViewerMode(boolean viewing, boolean immersive, boolean landscape) {
         boolean wasViewing = this.viewing;
         this.viewing = viewing;
+        if (viewing) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         syncViewerWifiLatency();
         applyAppearance();
         if (Build.VERSION.SDK_INT >= 30) {
@@ -833,11 +877,13 @@ public final class MainActivity extends Activity implements CaptureSession.Liste
             decor.setSystemUiVisibility(viewing && immersive ? current | fullscreen : current & ~fullscreen);
         }
 
-        if (viewing != wasViewing) {
-            setRequestedOrientation(viewing ? getPreferences(MODE_PRIVATE).getInt("landscapeDirection", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
-                    : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-            if (viewing) publishViewerClipboard();
+        int orientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        if (viewing) {
+            orientation = landscape ? getPreferences(MODE_PRIVATE).getInt("landscapeDirection",
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) : ActivityInfo.SCREEN_ORIENTATION_USER;
         }
+        if (getRequestedOrientation() != orientation) setRequestedOrientation(orientation);
+        if (viewing && !wasViewing) publishViewerClipboard();
     }
 
     @SuppressWarnings("deprecation")

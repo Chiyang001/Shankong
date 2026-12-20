@@ -3,6 +3,7 @@
 
   let bridge;
   let captureKeyboard = false;
+  let formFactor;
   let captureAudio = false;
   const playbackListeners = new Set();
   let allowLoopbackWs = false;
@@ -51,6 +52,7 @@
       return;
     }
     if (message.type === 'appearance') {
+      formFactor = message.formFactor;
       window.dispatchEvent(new CustomEvent('flash-appearance', { detail: { mode: message.mode, dark: message.dark } }));
       return;
     }
@@ -170,6 +172,7 @@
   Object.defineProperty(window, 'flashNative', {
     value: Object.freeze({
       platform: 'android',
+      get formFactor() { return formFactor; },
       capabilities: Object.freeze({
         host: true,
         cameraCapture: false,
@@ -203,11 +206,13 @@
         return request('stopCapture');
       },
       input(input) { if (bridge) send({ method: 'captureInput', input }); },
+      supportsScreenAnnotation: () => request('screenAnnotationSupported'),
+      paintScreenAnnotation(action, points) { if (bridge) send({ method: 'screenAnnotation', action, points }); },
       captureFramePacing(constrained) { if (bridge) send({ method: 'captureFramePacing', constrained }); },
       showCrashLogs: () => request('showCrashLogs'),
       getNetworkProxy: () => request('getNetworkProxy'),
       setNetworkProxy: value => request('setNetworkProxy', { value }),
-      setViewerMode: (viewing, immersive) => request('setViewerMode', { viewing, immersive }),
+      setViewerMode: (viewing, immersive, landscape) => request('setViewerMode', { viewing, immersive, landscape }),
       setTerminalMode: (open) => request('setTerminalMode', { open }),
       setViewerSession: active => { if (!active) setViewerClipboard(false); },
       setViewerClipboard,

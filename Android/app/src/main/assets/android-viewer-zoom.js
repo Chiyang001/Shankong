@@ -12,36 +12,38 @@
 
     function setView(base, nextScale, x = 0, y = 0) {
       scale = nextScale;
-      stage.classList.toggle('android-zoomed', scale > 1);
+      if (base) {
+        stage.style.setProperty('--android-picture-width', `${base.width}px`);
+        stage.style.setProperty('--android-picture-height', `${base.height}px`);
+      }
       if (scale === 1) {
         offsetX = offsetY = 0;
+        stage.style.removeProperty('--android-picture-transform');
         return;
       }
       const limitX = Math.max(0, (base.width * scale - base.viewport.width) / 2);
       const limitY = Math.max(0, (base.height * scale - base.viewport.height) / 2);
       offsetX = Math.max(-limitX, Math.min(limitX, x));
       offsetY = Math.max(-limitY, Math.min(limitY, y));
-      stage.style.setProperty('--android-picture-width', `${base.width}px`);
-      stage.style.setProperty('--android-picture-height', `${base.height}px`);
       stage.style.setProperty('--android-picture-transform', `translate(${offsetX}px, ${offsetY}px) scale(${scale})`);
     }
 
     function imageBounds(base = pictureBounds()) {
-      if (!base || scale === 1) return base;
-      const width = base.width * scale;
-      const height = base.height * scale;
-      return { viewport: base.viewport, width, height, left: base.left + offsetX - (width - base.width) / 2,
-        top: base.top + offsetY - (height - base.height) / 2 };
+      if (!base) return null;
+      // The media element spans the full picture, including the cropped parts outside the stage.
+      const { left, top, width, height } = (video.hidden ? frame : video).getBoundingClientRect();
+      return width && height ? { viewport: base.viewport, left, top, width, height } : null;
     }
 
     function syncBounds() {
       const base = pictureBounds();
-      if (base && scale > 1) setView(base, scale, offsetX, offsetY);
+      if (base) setView(base, scale, offsetX, offsetY);
     }
     new ResizeObserver(syncBounds).observe(stage);
     video.addEventListener('resize', syncBounds);
     const observer = new MutationObserver(syncBounds);
     for (const source of [video, frame]) observer.observe(source, { attributes: true, attributeFilter: ['hidden', 'width', 'height'] });
+    syncBounds();
 
     function center([first, second]) {
       const a = touches.get(first), b = touches.get(second);
@@ -54,6 +56,7 @@
       if (pair.length < 2 || !base) return;
       const start = center(pair);
       const image = imageBounds(base);
+      if (!image) return;
       gesture = { pair, start, scale, anchorX: (start.x - image.left) / image.width,
         anchorY: (start.y - image.top) / image.height };
     }
@@ -153,7 +156,7 @@
       for (const id of captured) if (stage.hasPointerCapture(id)) stage.releasePointerCapture(id);
     }
 
-    return { imageBounds, pointerDown, pointerMove, pointerEnd, cancel, reset() { cancel(); setView(null, 1); } };
+    return { imageBounds, pointerDown, pointerMove, pointerEnd, cancel, reset() { cancel(); setView(pictureBounds(), 1); } };
   }
 
   globalThis.FlashAndroidViewerZoom = Object.freeze({ setup });

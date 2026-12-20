@@ -222,7 +222,7 @@ test('verifies account codes and isolates device discovery and signaling by acco
   const device = { id: deviceId, publicKey, platform: 'windows', name: 'Remote PC' };
   const phoneId = Buffer.alloc(16, 44).toString('base64url');
   const phone = { id: phoneId, publicKey, platform: 'android', name: 'Example Phone', controllerOnly: true };
-  const phoneDetails = { model: 'Example Phone', manufacturer: 'Example', androidVersion: '16' };
+  const phoneDetails = { model: 'Example Phone', manufacturer: 'Example', androidVersion: '16', formFactor: 'phone' };
   const details = { cpu: 'Example processor', network: 'Example NIC', memoryMb: 8192, mac: '58:01:02:03:04:05',
     apps: [{ id: Buffer.alloc(16, 45).toString('base64url'), name: 'Photo Editor' }] };
   assert.equal((await call('register-device', { token: owner, ...device, platform: 'android' })).code, 'INVALID_DEVICE');
@@ -245,6 +245,11 @@ test('verifies account codes and isolates device discovery and signaling by acco
   const allDevices = (await call('devices', { token: owner, includeControllers: true })).devices;
   assert.deepEqual(allDevices.map(item => item.platform).sort(), ['android', 'windows']);
   assert.deepEqual(allDevices.find(item => item.id === phoneId).details, phoneDetails);
+  for (const formFactor of ['tablet', 'invalid']) {
+    await call('register-device', { token: owner, ...phone, details: { ...phoneDetails, formFactor } });
+    const listed = (await call('devices', { token: owner, includeControllers: true })).devices;
+    assert.equal(listed.find(item => item.id === phoneId).details.formFactor, formFactor === 'tablet' ? 'tablet' : undefined);
+  }
   assert.deepEqual((await call('devices', { token: owner })).devices.map(item => item.platform), ['windows']);
   const registered = (await call('devices', { token: owner })).devices[0];
   assert.equal(registered.online, false);

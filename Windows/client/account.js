@@ -101,6 +101,19 @@
     try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
   }
 
+  function deviceKind(device) {
+    if (device?.platform !== 'android') return 'computer';
+    const { formFactor, model } = device.details ?? {};
+    if (formFactor === 'tablet' || formFactor === 'phone') return formFactor;
+    // Older registrations only include the hardware model. Ignore user-assigned names.
+    return /(?:\b(?:TB-|SM-[TX])\w*\d|\bTab(?:let)?\b|\b(?:Mate|Media|Idea|Mi|Redmi|XiaoMi|OnePlus)?Pad\b|平板)/i.test(model ?? '')
+      ? 'tablet' : 'phone';
+  }
+
+  function deviceLabel(device) {
+    return { computer: '电脑', phone: '手机', tablet: '平板' }[deviceKind(device)];
+  }
+
   function createAccountPanel({ native, getServer, requireServer, begin, isBusy, showDevices, allowsIncoming = () => true }) {
     const panel = $('account-panel');
     const dialog = $('account-dialog');
@@ -221,7 +234,7 @@
         const availability = document.createElement('span');
         const button = document.createElement('button');
         const own = device.id === identity?.id;
-        const system = device.platform === 'android' ? 'Android' : 'Windows';
+        const system = device.platform === 'android' ? 'Android ' + deviceLabel(device) : 'Windows';
         const presence = device.busy ? '连接中' : (device.online ? '在线' : '离线');
         row.dataset.deviceId = device.id;
         row.dataset.platform = device.platform;
@@ -287,6 +300,7 @@
         // A tunnel can lose a presence socket without delivering its close event.
         // Require two server observations of the same open listener before replacing it.
         const own = devices.find(device => device.id === identity?.id);
+        if (own?.platform === 'android' && native.formFactor) own.details = { ...own.details, formFactor: native.formFactor };
         if (own && !own.online && !localDeviceRemoved && canListen() &&
             listenerAtStart === listening && listening?.readyState === WebSocket.OPEN) {
           if (offlineListener === listening) {
@@ -360,7 +374,8 @@
     }
 
     async function requestDevice(device, watch = false, quickLaunch, signal, tool) {
-      const supported = device.platform === 'windows' || (device.platform === 'android' && native.platform === 'windows');
+      const supported = device.platform === 'windows' ||
+        (device.platform === 'android' && ['android', 'windows'].includes(native.platform));
       if (!login || !supported || device.id === identity?.id || !device.online || device.busy ||
           isBusy() || connecting || signal?.aborted) return;
       const current = login;
@@ -668,5 +683,5 @@
     };
   }
 
-  globalThis.FlashAccounts = Object.freeze({ createAccountPanel });
+  globalThis.FlashAccounts = Object.freeze({ createAccountPanel, deviceKind, deviceLabel });
 })();

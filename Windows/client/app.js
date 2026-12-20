@@ -324,6 +324,12 @@
           ? (session.peerSupportsAndroidAudio ? '请确认 Android 的录音权限和屏幕共享授权。' : '请确认系统屏幕共享授权。')
           : '正在读取本机主显示器。', 'working');
         break;
+      case 'touch-required':
+        if (android) {
+          session.touchPermissionRequired = true;
+          android.showTouchPermission(session.role);
+        }
+        break;
       case 'waiting-unlock': {
         const detail = {
           ready: '正在检查 Windows 远程桌面的连接地址。',
@@ -483,7 +489,8 @@
         $('join-code').dispatchEvent(new Event('input'));
         setLocked(false);
         updateServerLabel();
-        setStatus(data.error ? '连接未完成' : '会话结束', data.message, data.error ? 'error' : '', session);
+        setStatus(data.error ? '连接未完成' : '会话结束', session.touchPermissionRequired ? '' : data.message,
+          data.error ? 'error' : '', session);
         break;
     }
     if (native.platform === 'android') globalThis.FlashAndroidTools?.sessionEvent(session, type, data);
@@ -501,6 +508,7 @@
   }
 
   function begin(role, invite, pairing, deviceName, startViewOnly = false, quickLaunch, tool) {
+    if (role === 'controller') android?.clearRemoteTouchPermission();
     if (active || (role === 'host' && !canHost)) return false;
     statusPage = pairing ? 'devices' : 'assist';
     if (!window.isSecureContext || !crypto.subtle || !window.RTCPeerConnection || !window.PointerEvent) {
@@ -560,7 +568,6 @@
           }
           canvasContext.drawImage(bitmap, 0, 0);
           canvas.hidden = false;
-          globalThis.FlashAndroidTools?.rememberPreview(canvas);
           stageMessage.hidden = true;
         }
       } finally { bitmap.close(); }
@@ -595,7 +602,8 @@
 
   function canControlViewer() {
     return active?.role === 'controller' && active.control && active.phase?.connected && !viewOnly && !remote.hidden &&
-      landscapeViewer?.matches !== false && !remote.classList.contains('android-picture-in-picture');
+      (active.captureMode === 'frames' || landscapeViewer?.matches !== false) &&
+      !remote.classList.contains('android-picture-in-picture');
   }
 
   if (native.platform === 'android') {
@@ -658,6 +666,10 @@
   }
 
   function sendTouchTap(pointer, event) {
+    if (active?.captureMode === 'frames') {
+      sendInput('tap', { ...pointer.tapPoint, interval: 0 });
+      return;
+    }
     const time = event.timeStamp;
     const previous = lastTouchTap;
     const interval = time - previous?.time;
@@ -1065,12 +1077,15 @@
   async function approveRequest(event, control) {
     if (!event.isTrusted) return;
     const session = active;
-    if (control && native.accessibilityReady && !await native.accessibilityReady().catch(() => false)) {
-      toast('请先在系统无障碍设置中开启闪控远程触控。');
-      return;
-    }
+    const ready = !control || !native.accessibilityReady || await native.accessibilityReady().catch(() => false);
     if (!session || active !== session || !approval.open) return;
     approval.close();
+    if (!ready) {
+      android?.showTouchPermission('host', () => {
+        if (active === session && !approval.open) approval.showModal();
+      });
+      return;
+    }
     void session.approve(control);
   }
   $('approve-button').addEventListener('click', event => approveRequest(event, false));
